@@ -353,6 +353,21 @@ class MacCPUAdmission(unittest.TestCase):
             self.assertFalse(job.admit("me"))
             update.assert_not_called()
 
+    def test_admit_lowers_a_learned_need_that_was_never_free(self):
+        me = {"id": "me", "peak_known": 9.0, "state": "queued", "created": 0}
+        stopped = dict(me, state="stopped")
+        for waited, frees, lowered in ((1000, (5, 7.9, 6), False), (2000, (5, 7.9, 6), True), (2000, (9.5, 5, 6), False)):
+            with self.subTest(waited=waited, frees=frees), mock.patch.object(job, "SYS", "Linux"), \
+                    mock.patch.object(job, "Lock"), mock.patch.object(job, "all_jobs", side_effect=[[me]] * 3 + [[stopped]]), \
+                    mock.patch.object(job, "door", return_value=(False, "")), mock.patch.object(job, "now", return_value=waited), \
+                    mock.patch.object(job, "free_now", side_effect=[f * GB for f in frees]), \
+                    mock.patch.object(job.time, "sleep"), mock.patch.object(job, "update") as update:
+                self.assertFalse(job.admit("me"))
+                if lowered:
+                    update.assert_called_with("me", peak_known=7.9)
+                else:
+                    update.assert_not_called()
+
     def test_invalid_cpu_request_fails_before_creating_job(self):
         import argparse
         for cpus in (0, -1, 11):
