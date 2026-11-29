@@ -32,6 +32,7 @@ CG = Path("/sys/fs/cgroup")
 PARENT = "agentjobs.slice"
 LOCK = "/dev/shm/agentjobs.lock" if SYS == "Linux" else str(STATE / ".lock")
 STARVE_S = 3600  # after this wait, a queued job holds back the room it needs from younger jobs
+STUCK_S = 1800  # after this wait, a learned need that was never free drops to the most that was free (see admit)
 SMALL_GB = 1.0  # a job this small is not held back for an older waiter
 POLL = 3
 LOCK_STALE_S = 60  # the admission lock is held for milliseconds; after this long its holder is paused
@@ -1026,8 +1027,13 @@ def held_back(me, jobs, r):
 def admit(jid):
     """Wait for memory and CPU room. A job starts as soon as it fits; it may pass an older waiter that does not fit.
     When an older waiter has waited STARVE_S, its peak is held back from younger jobs (see held_back), so that it
-    can start; younger jobs still start in the room that is left over."""
+    can start; younger jobs still start in the room that is left over.
+    On Linux, a learned need (peak_known) that was never free in STUCK_S of waiting drops to the most memory that was
+    free in the wait: one big earlier run can ask for more than the host ever frees, and the job then waits with no
+    end (alphas-1, Nov 29: os58_inputs learned 9.0 GB from one 8.2 GB run, at most 7.9 GB was free, it waited 87 min
+    and stopped the daily signal build, and its real peak was 1.5 GB). The watcher pauses jobs if memory gets short."""
     last = 0
+    most_free = 0
     code = self_mtime()
     while True:
         if SYS == "Darwin" and self_mtime() != code:  # the tool was updated: a waiting job loads the new rules
@@ -1043,6 +1049,12 @@ def admit(jid):
                 if ok:
                     update(jid, state="run", started=now())
                     return True
+                most_free = max(most_free, free_now(jobs, jid))
+                lower = round(max(START_GB, most_free / GB), 2)
+                if me.get("peak_known") and now() - me.get("created", now()) > STUCK_S and float(me["peak_known"]) > lower:
+                    update(jid, peak_known=lower)
+                    print("[job] %.1f GB was never free in %d min of waiting: this job now needs %.1f GB, the most that "
+                          "was free" % (float(me["peak_known"]), (now() - me["created"]) / 60, lower), flush=True)
         if SYS == "Linux":
             if now() - last > 600:
                 print("[job] waiting: " + why, flush=True)
