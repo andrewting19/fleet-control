@@ -52,6 +52,7 @@ If you prefer to do it yourself:
 | Token use | Codex session logs (`~/.codex/sessions`) and Claude Code transcripts (`~/.claude/projects`) on each host with `scan = true` |
 | GPT quota | the Codex login: Codex writes the account's rate limits into its session logs |
 | Claude quota | the Claude Code login (experimental), or your own source |
+| Gemini quota | the Google Antigravity CLI (`agy usage`), with `adapters/antigravity.py` |
 | Many accounts | a router such as opencodex, or any program that prints JSON (`docs/plugins.md`) |
 
 Cost on the page is "$ weight": tokens x API list price. Subscriptions do not bill it, but it shows which work
