@@ -55,6 +55,11 @@ type = "claude_code"
 # name = "my-router"
 # command = ["python3", "adapters/example_accounts.py"]
 
+# Gemini quota of the Google Antigravity CLI (agy) on this machine:
+# [[accounts]]
+# type = "command"
+# command = ["python3", "adapters/antigravity.py", "--label", "me@gmail.com"]
+
 # ---------------------------------------------------------------- thread names
 [[titles]]
 type = "codex"               # names from ~/.codex/session_index.jsonl
