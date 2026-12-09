@@ -88,8 +88,8 @@ group is optional: sessions with the same group show as one thread. Register it 
 
 ## Token use from other agents
 
-probes/agent_scan.py runs on each host with scan = true. It reads Codex (~/.codex/sessions) and
-Claude Code (~/.claude/projects) logs incrementally and prints sessions with hourly token buckets:
+probes/agent_scan.py runs on each host with scan = true. It reads Codex (~/.codex/sessions),
+Claude Code (~/.claude/projects) and Antigravity (~/.gemini/antigravity-cli) logs incrementally and prints sessions with hourly token buckets:
 
 ```json
 {"src": "codex", "sid": "...", "cwd": "/path", "title": "...", "parent": null, "model": "...",

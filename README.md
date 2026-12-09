@@ -4,7 +4,7 @@ One page that tells you, in one look, if your coding-agent setup is healthy:
 
 - **Usage left:** all your ChatGPT and Claude subscriptions pooled per provider, with a 7-day projection that includes every weekly reset. You see when the pool runs dry before it does.
 - **Machines:** CPU, memory, swap and disk of every box you run agents on (Mac, Linux, Windows), with the project and process behind each number, and real swap-thrashing detection.
-- **Token use:** which project, thread and model burns your quota, across Codex and Claude Code on all machines.
+- **Token use:** which project, thread and model burns your quota, across Codex, Claude Code and Antigravity (Gemini) on all machines.
 - **Problems:** one list, worst first, with the cause and often a command to fix it.
 
 ![Fleet Control](docs/screenshot.png)
@@ -49,7 +49,7 @@ If you prefer to do it yourself:
 | Data | Source |
 | --- | --- |
 | Machines | `probes/host_probe.py` over SSH (Linux, macOS), `probes/win_probe.ps1` over SSH (Windows), Tailscale status for the rest |
-| Token use | Codex session logs (`~/.codex/sessions`) and Claude Code transcripts (`~/.claude/projects`) on each host with `scan = true` |
+| Token use | Codex session logs (`~/.codex/sessions`), Claude Code transcripts (`~/.claude/projects`) and Antigravity CLI transcripts (`~/.gemini/antigravity-cli` and the Antigravity provider folders of T3 Code) on each host with `scan = true` |
 | GPT quota | the Codex login: Codex writes the account's rate limits into its session logs |
 | Claude quota | the Claude Code login (experimental), or your own source |
 | Gemini quota | the Google Antigravity CLI (`agy usage`), with `adapters/antigravity.py` |
@@ -71,7 +71,7 @@ uses the most quota.
 - **Usage pool:** each account is a band sized by its plan (for example Pro = 5 x Plus). The projection drains the
   pool at the recent rate (or the week average, if higher), from the account that resets first, and adds each
   account's share back at its reset.
-- **Tokens** come from the session logs that Codex and Claude Code write on each machine: every request's input
+- **Tokens** come from the session logs that Codex, Claude Code and Antigravity write on each machine: every request's input
   (uncached, cache read, cache write) plus output, counted once. Calls that leave no session log are not seen:
   `claude -p` or SDK scripts that do not save sessions, and a few internal calls such as context compaction.
 - **$ weight** is tokens x API list price (`fleetctl/prices.toml`), including the higher price for large prompts

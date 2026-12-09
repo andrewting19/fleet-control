@@ -89,7 +89,8 @@ def _thread(threads, index, titles, host, s, proj, sub):
         rs = index.get(root, (None, s))[1]
         key = host + ":" + root
         title = (t or {}).get("title") or rs.get("title") or "(untitled)"
-        client = {"codex": rs.get("orig") or "Codex", "claude": "Claude Code"}.get(rs.get("src"), rs.get("src") or "?")
+        client = {"codex": rs.get("orig") or "Codex", "claude": "Claude Code",
+                  "agy": rs.get("orig") or "Antigravity"}.get(rs.get("src"), rs.get("src") or "?")
     th = threads.setdefault(key, {"title": title, "project": proj, "sub": sub, "client": client, "sessions": set(),
                                   "w": {}, "last": 0, "hosts": set()})
     th["sessions"].add(s["sid"])

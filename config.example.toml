@@ -9,7 +9,7 @@ bind = "127.0.0.1"            # "0.0.0.0" to open the page from other devices (s
 # ---------------------------------------------------------------- machines
 # local = true: this machine. ssh = "alias": any host in ~/.ssh/config with key login (BatchMode).
 # Nothing is installed on the hosts: the probe script is streamed over SSH to python3 (3.6+), or to PowerShell on Windows.
-# scan = true: also read Codex and Claude Code session logs on that host for token use.
+# scan = true: also read Codex, Claude Code and Antigravity session logs on that host for token use.
 # hidden = true: show it under "more machines". critical = false: do not raise a problem when it is unreachable.
 
 [[hosts]]

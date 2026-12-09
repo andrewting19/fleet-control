@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Fleet Control agent-usage scan. Reads Codex rollouts (~/.codex/sessions) and Claude Code
-transcripts (~/.claude/projects) and prints token use per session in hourly buckets.
+"""Fleet Control agent-usage scan. Reads Codex rollouts (~/.codex/sessions), Claude Code
+transcripts (~/.claude/projects) and Antigravity CLI transcripts (Gemini; ~/.gemini/antigravity-cli and the
+Antigravity provider folders of T3 Code) and prints token use per session in hourly buckets.
 It is incremental: it keeps a byte offset per file in ~/.cache/fleet-control/scan-state.json,
 so later runs read only new lines. Bucket values: [uncached_in, cache_read, cache_write, out, requests, cache_write_1h]
 (cache_write_1h is the part of cache_write that went to the 1-hour cache).
 A request with a large prompt is counted under "<model>@L<k>" (for example gpt-6.1-sol@L272): its whole input
 (uncached + cache read + cache write) was over k thousand tokens. Some models cost more per token above such a size."""
-import datetime, glob, json, os, sys, time
+import datetime, glob, json, os, re, sqlite3, sys, time, urllib.parse
 
 KEEP = 8 * 86400
 STATE = os.path.expanduser("~/.cache/fleet-control/scan-state.json")
@@ -68,7 +69,7 @@ def read_new(path, fs):
     off = fs.get("off", 0)
     if size < off:
         off = 0
-        for k in ("cum", "bk", "seen"):
+        for k in ("cum", "bk", "seen", "step"):
             fs.pop(k, None)
     if size == off:
         return []
@@ -209,8 +210,68 @@ def scan_claude(path, fs):
         del seen[:-3000]
 
 
+# Antigravity CLI (agy) app-data folders: the CLI's own, and one per T3 Code Antigravity provider instance.
+AGY_ROOTS = (".gemini/antigravity-cli", ".t3/userdata/providers/antigravity/*/*")
+_agy_meta = {}
+
+
+def agy_meta(app_dir):
+    """Title, workspace and parent of each conversation, from the summaries database of one agy app-data folder."""
+    if app_dir not in _agy_meta:
+        out = {}
+        try:
+            db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.join(app_dir, "conversation_summaries.db")), uri=True, timeout=3)
+            try:
+                for cid, title, uris, parent in db.execute(
+                        "select conversation_id, title, workspace_uris, parent_conversation_id from conversation_summaries"):
+                    try:
+                        ws = json.loads(uris or "[]")
+                    except ValueError:
+                        ws = []
+                    cwd = urllib.parse.unquote(ws[0][7:]) if ws and str(ws[0]).startswith("file://") else ""
+                    out[cid] = (title or "", cwd, parent or None)
+            finally:
+                db.close()
+        except Exception:
+            pass
+        _agy_meta[app_dir] = out
+    return _agy_meta[app_dir]
+
+
+def scan_agy(path, fs):
+    """One line per step. A model step has input_tokens (not from the cache), cache_read_tokens and output_tokens."""
+    bk = fs.setdefault("bk", {})
+    brain = os.path.dirname(os.path.dirname(os.path.dirname(path)))
+    fs["sid"] = os.path.basename(brain)
+    fs["orig"] = "T3 Code" if "/.t3/" in path else "Antigravity"
+    meta = agy_meta(os.path.dirname(os.path.dirname(brain))).get(fs["sid"])
+    if meta:
+        fs["title"], fs["cwd"] = meta[0][:120] or fs.get("title", ""), meta[1] or fs.get("cwd", "")
+        if meta[2]:
+            fs["parent"], fs["role"] = meta[2], "subagent"
+    for raw in read_new(path, fs):
+        if b'"input_tokens"' not in raw:
+            continue
+        try:
+            o = json.loads(raw)
+        except Exception:
+            continue
+        t, step = ts_of(o.get("created_at") or ""), o.get("step_index")
+        if not t or not isinstance(o.get("input_tokens"), int) or (isinstance(step, int) and step <= fs.get("step", -1)):
+            continue
+        if isinstance(step, int):
+            fs["step"] = step
+        # agy adds the reasoning effort to the model name (gemini-4-neon-high).
+        fs["model"] = re.sub(r"-(?:minimal|low|medium|high|xhigh|max)$", "", o.get("model") or fs.get("model") or "gemini")
+        add(bk, t, fs["model"], o["input_tokens"], o.get("cache_read_tokens") or 0, 0, o.get("output_tokens") or 0)
+        fs["last"] = t
+        fs.setdefault("first", t)
+
+
 def candidates(now):
     out = []
+    for pat in AGY_ROOTS:
+        out.extend(("agy", p) for p in glob.glob(os.path.join(HOME, pat, "brain", "*", ".system_generated", "logs", "transcript.jsonl")))
     root = os.path.join(HOME, ".codex", "sessions")
     if os.path.isdir(root):
         for y in sorted(os.listdir(root))[-2:]:
@@ -256,7 +317,7 @@ def main():
         if fs.get("off") == size:
             continue
         try:
-            (scan_codex if kind == "codex" else scan_claude)(path, fs)
+            {"codex": scan_codex, "agy": scan_agy}.get(kind, scan_claude)(path, fs)
         except Exception as e:
             fs["err"] = str(e)[:200]
         if kind == "claude" and "/subagents/" in path:
