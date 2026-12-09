@@ -33,12 +33,16 @@ def t3_code(conf):
         threads = {tid: (title, parent) for tid, title, parent in db.execute(
             "select thread_id, title, json_extract(payload_json,'$.lineage.parentThreadId') from orchestration_v2_projection_threads")}
         out = {}
-        for ptid, tid in db.execute("select provider_thread_id, thread_id from orchestration_v2_projection_provider_threads"):
-            if not tid or "native-thread:" not in ptid:
+        # The native id is in the row id for Codex and Claude. Other drivers (Antigravity) keep it only in the payload.
+        for ptid, tid, nid in db.execute("select provider_thread_id, thread_id, json_extract(payload_json,'$.nativeThreadRef.nativeId') "
+                                         "from orchestration_v2_projection_provider_threads"):
+            if not tid or ("native-thread:" not in ptid and not nid):
                 continue
-            native = ptid.split("native-thread:", 1)[1]
+            native = ptid.split("native-thread:", 1)[-1]
             if native.startswith("pending"):
-                continue
+                if not nid:
+                    continue
+                native = nid
             root, hops = tid, 0
             while threads.get(root, (None, None))[1] and hops < 10:
                 root, hops = threads[root][1], hops + 1

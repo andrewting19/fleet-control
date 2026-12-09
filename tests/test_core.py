@@ -158,15 +158,32 @@ class ScanTest(unittest.TestCase):
                    "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {"input_tokens": 10, "cache_read_input_tokens": 500,
                                                                                "cache_creation_input_tokens": 20, "output_tokens": 30}}}
             f.write(json.dumps(msg) + "\n" + json.dumps(msg) + "\n")  # duplicate lines count once
+        adir = os.path.join(home, ".gemini", "antigravity-cli")
+        ldir = os.path.join(adir, "brain", "s3", ".system_generated", "logs")
+        os.makedirs(ldir)
+        with open(os.path.join(ldir, "transcript.jsonl"), "w") as f:
+            step = {"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": t[:19] + "Z", "model": "gemini-4-neon-high",
+                    "input_tokens": 700, "cache_read_tokens": 300, "output_tokens": 40}
+            f.write(json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": t[:19] + "Z", "content": "hi"}) + "\n")
+            f.write(json.dumps(step) + "\n" + json.dumps(step) + "\n")  # a repeated step counts once
+        import sqlite3
+        db = sqlite3.connect(os.path.join(adir, "conversation_summaries.db"))
+        db.execute("create table conversation_summaries (conversation_id text, title text, workspace_uris text, parent_conversation_id text)")
+        db.execute("insert into conversation_summaries values ('s3', 'Fix the build', '[\"file:///w/my%20app\"]', '')")
+        db.commit()
+        db.close()
         st = agent_scan.load_state()
         for kind, path in agent_scan.candidates(time.time()):
             fs = st["files"].setdefault(path, {"k": kind})
-            (agent_scan.scan_codex if kind == "codex" else agent_scan.scan_claude)(path, fs)
+            {"codex": agent_scan.scan_codex, "agy": agent_scan.scan_agy}.get(kind, agent_scan.scan_claude)(path, fs)
         by = {fs.get("sid"): fs for fs in st["files"].values()}
         cx = list(by["s1"]["bk"].values())[0]["gpt-6.1-sol"]
         cl = list(by["s2"]["bk"].values())[0]["claude-opus-5-5"]
         self.assertEqual(cx[:4], [400, 600, 0, 50])
         self.assertEqual(cl, [10, 500, 20, 30, 1, 0])
+        ag = by["s3"]
+        self.assertEqual(list(ag["bk"].values())[0]["gemini-4-neon"], [700, 300, 0, 40, 1, 0])
+        self.assertEqual((ag["title"], ag["cwd"], ag["orig"]), ("Fix the build", "/w/my app", "Antigravity"))
 
     def test_prices(self):
         from fleetctl.models import Models
