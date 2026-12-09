@@ -22,6 +22,11 @@ from ..util import run, ssh_opts
 PROVIDERS = ("openai", "anthropic")
 
 
+def signed_out(a):
+    """True when the login is bad. "Rate limited" is a healthy login at its usage limit."""
+    return bool(a.get("needsReauth")) or a.get("health") not in (None, "Healthy", "Rate limited")
+
+
 class OpencodexSource:
     def __init__(self, conf, cfg, store):
         self.ocx = os.path.expanduser(conf.get("ocx") or shutil.which("ocx") or "ocx")
@@ -62,7 +67,7 @@ class OpencodexSource:
             for a in raw[prov]:
                 q = a.get("quota") or {}
                 aid = a.get("id") or a.get("slotId")
-                bad = a.get("needsReauth") or a.get("health") not in (None, "Healthy")
+                bad = signed_out(a)
                 no_q = a.get("quotaUnavailable") or (a.get("quotaRefresh") or {}).get("status") not in (None, "ok")
                 c = (credits.get(a.get("slotId") or aid) or {}).get("credits") or {}
                 accounts.append({"provider": prov, "id": aid, "label": self.label(a), "plan": a.get("plan"),
@@ -119,7 +124,7 @@ class OpencodexSource:
                 out.append({"level": "warn", "area": "service", "text": "%s: cannot read ocx accounts (%s)" % (host, str(e)[:80])})
                 continue
             for a in d.get("accounts", []):
-                if a.get("provider") in PROVIDERS and (a.get("needsReauth") or a.get("health") not in (None, "Healthy")):
+                if a.get("provider") in PROVIDERS and signed_out(a):
                     out.append({"level": "crit", "area": "account", "provider": a["provider"],
                                 "text": "%s: %s needs a new login" % (host, self.unmask(a.get("label")) or a.get("plan"))})
         return out
