@@ -4,6 +4,8 @@ import time
 
 from .util import WEEK, rel, ts
 
+PAST_STEP = 600  # seconds between graph points before now
+
 FIELDS = ("provider", "id", "label", "plan", "weekly_used", "weekly_reset", "short_used", "short_reset", "status",
           "status_text", "active", "resets", "credits")
 
@@ -149,7 +151,10 @@ def pools(accounts, providers, now):
         W = {a["id"]: float(pw.get((a.get("plan") or "").lower(), 1)) for a in acc}
         tot = sum(W.values())
         h0 = int(now // 3600) * 3600
-        times = [h0 - 3600 * i for i in range(168, 0, -1)] + [int(now)]
+        # The past uses a 10-minute grid up to now, so a fast drain or a manual reset inside one hour shows on the graph.
+        s0 = int(now // PAST_STEP) * PAST_STEP
+        times = [t for t in (s0 - PAST_STEP * i for i in range(WEEK // PAST_STEP, -1, -1)) if t < now] + [int(now)]
+        ni = len(times) - 1
         bands = {a["id"]: [] for a in acc}
         for t in times:
             for a in acc:
@@ -183,7 +188,7 @@ def pools(accounts, providers, now):
             prev = t
         total = [None if any(bands[e][k] is None for e in bands) else round(sum(bands[e][k] for e in bands), 2) for k in range(len(times))]
         dry, start = [], None
-        for k in range(168, len(times)):
+        for k in range(ni, len(times)):
             if total[k] is not None and total[k] < 0.5:
                 start = start or times[k]
             elif start:
@@ -191,8 +196,8 @@ def pools(accounts, providers, now):
                 start = None
         if start:
             dry.append([start, None])
-        out[prov] = {"times": times, "now_idx": 168, "bands": bands, "total": total, "weights": W, "units": tot,
-                     "demand_pct_day": round(100 * demand * 24 / tot, 1), "resets": resets, "dry": dry, "left_now": total[168]}
+        out[prov] = {"times": times, "now_idx": ni, "bands": bands, "total": total, "weights": W, "units": tot,
+                     "demand_pct_day": round(100 * demand * 24 / tot, 1), "resets": resets, "dry": dry, "left_now": total[ni]}
     return out
 
 
