@@ -95,8 +95,10 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(p["weights"], {"soon": 1.0, "late": 5.0})
         self.assertAlmostEqual(p["left_now"], 100 * (0.5 + 5) / 6, places=1)
         k = p["times"].index(next(t for t in p["times"] if t > now + 3 * 3600))
-        self.assertLess(p["bands"]["soon"][k], p["bands"]["soon"][168])  # soon drains
-        self.assertAlmostEqual(p["bands"]["late"][k], p["bands"]["late"][168], places=1)  # late untouched
+        ni = p["now_idx"]
+        self.assertEqual(p["times"][ni], now)
+        self.assertLess(p["bands"]["soon"][k], p["bands"]["soon"][ni])  # soon drains
+        self.assertAlmostEqual(p["bands"]["late"][k], p["bands"]["late"][ni], places=1)  # late untouched
         self.assertTrue(any(r[1] == "soon" for r in p["resets"]))
 
 
