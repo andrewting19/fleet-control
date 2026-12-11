@@ -22,29 +22,35 @@ def _bucket():
     return [None, 0.0, 0, 0, 0, 0, 0, 0]
 
 
-def view(store, models, projects, titles, now):
+def view(store, models, projects, titles, now, windows=None):
+    """windows: (name, from, to) time spans for the totals; the default is the last 1h, 24h and 7d."""
+    windows = windows or [(wn, now - ws, float("inf")) for wn, ws in WINDOWS]
+    # The chart has 168 clock hours (the last one is the current, partial hour). The window totals (1h, 24h, 7d)
+    # count back from now: the probe keeps 5-minute buckets for the last 26 hours, so "1h" is the last 60 minutes.
     hour_now = int(now // 3600) * 3600
     hours = [hour_now - 3600 * i for i in range(167, -1, -1)]
-    hidx = {h: i for i, h in enumerate(hours)}
-    series, by_host, by_model, proj_models, threads = {}, {}, {}, {}, {}
+    series, by_host, by_model, proj_models, threads, proj_win = {}, {}, {}, {}, {}, {}
     index = {s["sid"]: (host, s) for host, sc in store.scans.items() for s in sc.get("sessions", [])}
     for host, sc in store.scans.items():
         for s in sc.get("sessions", []):
             proj, sub = projects(s.get("cwd"))
             th = _thread(threads, index, titles, host, s, proj, sub)
             for hstr, per_model in s["bk"].items():
-                h, age = int(hstr), now - int(hstr)
+                h = int(hstr)
+                i = 167 - (hour_now - h // 3600 * 3600) // 3600
                 for m, v in per_model.items():
                     prov, c, tok, nm = models.provider(m), models.cost(m, v), v[0] + v[1] + v[2] + v[3], norm(m)
-                    i = hidx.get(h)
-                    if i is not None:
+                    if 0 <= i <= 167:
                         for tgt in (series.setdefault(proj, {}), by_host.setdefault(host, {})):
                             ps = tgt.setdefault(prov, {"cost": [0.0] * 168, "tok": [0] * 168})
                             ps["cost"][i] += c
                             ps["tok"][i] += tok
-                    for wn, ws in WINDOWS:
-                        if age >= ws:
+                    for wn, lo, hi in windows:
+                        if not lo <= h < hi:
                             continue
+                        pw = proj_win.setdefault(wn, {}).setdefault(proj, {}).setdefault(prov, {"cost": 0.0, "tok": 0})
+                        pw["cost"] += c
+                        pw["tok"] += tok
                         w = th["w"].setdefault(wn, {"cost": 0.0, "tok": 0, "req": 0, "by_prov": {}, "by_model": {}})
                         w["cost"] += c
                         w["tok"] += tok
@@ -61,7 +67,7 @@ def view(store, models, projects, titles, now):
                         mm["tok"] += tok
                         mm["cached"] += v[1]
     tlist, subs = {}, {}
-    for wn, _ in WINDOWS:
+    for wn, _, _ in windows:
         arr = sorted((t for t in threads.values() if wn in t["w"]), key=lambda t: -t["w"][wn]["cost"])
         tlist[wn] = [{"title": t["title"], "project": t["project"], "sub": t["sub"], "host": ", ".join(sorted(t["hosts"])),
                       "client": t["client"], "sessions": len(t["sessions"]), "last": t["last"], **t["w"][wn]} for t in arr[:60]]
@@ -71,7 +77,8 @@ def view(store, models, projects, titles, now):
                 d[t["sub"] or "-"] = d.get(t["sub"] or "-", 0) + t["w"][wn]["cost"]
     active = {host: sum(1 for s in sc.get("sessions", []) if s.get("last") and now - s["last"] < 900) for host, sc in store.scans.items()}
     return {"hours": hours, "series": series, "by_host": by_host, "threads": tlist, "models": by_model, "proj_models": proj_models,
-            "subs": subs, "active_sessions": active, "scanned": {h: sc.get("ts") for h, sc in store.scans.items()}}
+            "subs": subs, "proj_win": proj_win, "active_sessions": active,
+            "scanned": {h: sc.get("ts") for h, sc in store.scans.items()}}
 
 
 def _thread(threads, index, titles, host, s, proj, sub):
