@@ -146,6 +146,13 @@ class App:
         # The page data is rebuilt on its own timer, so it stays current while collectors wait on busy machines.
         self.every(5, self.build)
 
+    def usage_range(self, lo, hi):
+        """Projects and threads of one time span (a chart bar), in the same form as one window of the state."""
+        st = self.store
+        with st.lock:
+            uv = usage.view(st, self.models, self.projects, self.titles(), time.time(), [("r", lo, hi)])
+        return {"from": lo, "to": hi, **{k: uv[k].get("r", {}) for k in ("threads", "proj_models", "subs", "proj_win", "models")}}
+
     def refresh(self):
         if not self.demo:
             threading.Thread(target=lambda: (self.accounts(force=True), self.scan_all()), daemon=True).start()

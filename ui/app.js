@@ -317,6 +317,16 @@ function projTotals(u, hb) {
   }
   return res.sort((a, b) => b.total - a.total);
 }
+// Project totals of the selected window, counted back from now (the chart uses clock hours).
+function projWin(win) {
+  const k = UI.metric, res = [];
+  for (const [p, pv] of Object.entries(win || {})) {
+    const r = { p, total: 0, all: 0, by: {} };
+    for (const [pr, x] of Object.entries(pv)) { r.by[pr] = x[k]; r.all += x[k]; if (provs().includes(pr)) r.total += x[k]; }
+    if (r.total > 0) res.push(r);
+  }
+  return res.sort((a, b) => b.total - a.total);
+}
 function renderBurn(s) {
   const u = s.usage, n = u.hours.length;
   const tot = (pr, a, b) => Object.values(u.series).reduce((t, p) => t + (p[pr] ? p[pr].cost.slice(a, b).reduce((x, y) => x + y, 0) : 0), 0);
@@ -329,6 +339,9 @@ function renderBurn(s) {
 function renderChart(s) {
   const u = s.usage, n = u.hours.length, hb = Math.max(24, WIN[UI.win]), from = n - hb;
   const bucket = hb > 48 ? 3 : 1, nb = Math.ceil(hb / bucket), k = UI.metric;
+  // The selected bar is kept as its start time, so it stays selected when the grid moves to a new hour.
+  let sel = -1;
+  if (selBar && selBar.bucket === bucket) for (let b = 0; b < nb; b++) { const t0 = u.hours[from + b * bucket]; if (selBar.t === t0) sel = b; }
   const top = projTotals(u, hb).slice(0, 8).map((r) => r.p);
   const stacks = Array.from({ length: nb }, () => ({}));
   for (const [p, pv] of Object.entries(u.series)) {
@@ -345,6 +358,7 @@ function renderChart(s) {
     let y = H; const x = pad + b * bw, d = new Date(u.hours[from + b * bucket] * 1000);
     for (const key of keys) { const v = st[key] || 0; if (!v) continue; const hh = (v / max) * (H - 8); y -= hh; svg += '<rect x="' + (x + 0.5) + '" y="' + y + '" width="' + Math.max(1, bw - 1.5) + '" height="' + hh + '" fill="' + col(key) + '"/>'; }
     svg += '<rect class="hov" data-b="' + b + '" x="' + x + '" y="0" width="' + bw + '" height="' + H + '" fill="transparent"/>';
+    if (b === sel) svg += '<rect x="' + (x + 0.5) + '" y="0.5" width="' + Math.max(1, bw - 1.5) + '" height="' + (H - 0.5) + '" fill="rgba(255,255,255,.06)" stroke="#8a8f98" pointer-events="none"/>';
     if ((bucket === 1 && d.getHours() % 6 === 0) || (bucket === 3 && d.getHours() < 3)) svg += '<text x="' + (x + bw / 2) + '" y="' + (H + 14) + '" fill="#5c6068" font-size="10" text-anchor="middle">' + (bucket === 3 || d.getHours() === 0 ? d.toLocaleDateString(undefined, { weekday: "short" }) : d.toLocaleTimeString(undefined, { hour: "numeric" })) + "</text>";
   });
   if (WIN[UI.win] < hb) { const x = pad + ((hb - WIN[UI.win]) / bucket) * bw; svg += '<rect x="' + pad + '" y="0" width="' + (x - pad) + '" height="' + H + '" fill="rgba(14,15,17,.6)"/>'; }
@@ -357,8 +371,41 @@ function renderChart(s) {
       showTip(e, '<div class="mut">' + when(u.hours[from + b * bucket]) + "</div>" + (rows || '<span class="mut">no use</span>'));
     };
     r.onmouseleave = hideTip;
+    r.onclick = () => {
+      const b = +r.dataset.b;
+      selBar = b === sel ? null : { t: u.hours[from + b * bucket], bucket };
+      hideTip(); renderChart(STATE);
+    };
   });
+  renderBarDetail(u, sel >= 0 ? from + sel * bucket : -1, bucket);
 }
+
+let selBar = null, BAR = null, barReq = null;
+// A selected chart bar switches the Projects and Threads cards to that time span (from /api/usage).
+function renderBarDetail(u, i0, bucket) {
+  const el = $("#bardetail");
+  if (i0 < 0) { el.innerHTML = ""; if (BAR) { BAR = null; renderProjects(STATE); renderThreads(STATE); } return; }
+  const lo = u.hours[i0], hi = Math.min(lo + bucket * 3600, u.hours[u.hours.length - 1] + 3600), key = lo + "-" + hi;
+  const end = hi > STATE.now ? "now" : new Date(hi * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const head = (x) => { el.innerHTML = '<div class="bd-head"><span class="mut">Projects and threads below:</span> <b>' + esc(when(lo)) + " – " + esc(end) + "</b> " + x + '<button class="bd-x" data-tip="Back to the ' + esc(UI.win) + ' window">×</button></div>';
+    el.querySelector(".bd-x").onclick = () => { selBar = null; renderChart(STATE); }; };
+  const show = () => {
+    let sum = 0; for (const pv of Object.values(BAR.proj_win)) for (const [pr, x] of Object.entries(pv)) if (provs().includes(pr)) sum += x[UI.metric];
+    head('<span class="mut">' + fmtM(sum) + "</span>"); renderProjects(STATE); renderThreads(STATE);
+  };
+  // Reuse the loaded span; load it again only if it is the current hour and older than one refresh.
+  if (BAR && BAR.key === key && (hi < STATE.now - 300 || Date.now() - BAR.at < 14000)) return show();
+  if (UI.private) return head('<span class="mut">not available with hidden names</span>');
+  head('<span class="mut">loading</span>');
+  if (barReq === key) return;
+  barReq = key;
+  fetch("api/usage?from=" + lo + "&to=" + hi, { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject())).then((d) => {
+    barReq = null; if (!selBar) return;
+    BAR = Object.assign(d, { key, at: Date.now() }); show();
+  }).catch(() => { barReq = null; head('<span class="mut">not available here</span>'); });
+}
+
+
 const openRows = new Set();
 function modelTable(by, k) {
   const arr = Object.entries(by || {}).sort((a, b) => b[1][1] - a[1][1]);
@@ -372,8 +419,9 @@ function provFilter(by) {
   const o = {}; for (const [m, v] of Object.entries(by || {})) if (v[0] === UI.prov) o[m] = v; return o;
 }
 function renderProjects(s) {
-  const u = s.usage, rows = projTotals(u, WIN[UI.win]), all = rows.reduce((a, b) => a + b.total, 0) || 1, subs = u.subs[UI.win] || {};
-  const pm = (u.proj_models || {})[UI.win] || {}, threads = u.threads[UI.win] || [];
+  const u = s.usage, B = BAR, rows = projWin(B ? B.proj_win : (u.proj_win || {})[UI.win]), all = rows.reduce((a, b) => a + b.total, 0) || 1;
+  const subs = (B ? B.subs : u.subs[UI.win]) || {}, pm = (B ? B.proj_models : (u.proj_models || {})[UI.win]) || {};
+  const threads = (B ? B.threads : u.threads[UI.win]) || [];
   $("#projects").innerHTML = rows.length ? "<table>" + rows.slice(0, 12).map((r) => {
     const sb = Object.entries(subs[r.p] || {}).filter((e) => e[0] !== "-").sort((a, b) => b[1] - a[1]).slice(0, 3).map((e) => e[0]).join(", ");
     const t = r.all || 1, id = "p:" + r.p, open = openRows.has(id);
@@ -389,7 +437,7 @@ function renderProjects(s) {
 }
 function renderThreads(s) {
   const k = UI.metric;
-  let arr = (s.usage.threads[UI.win] || []).slice();
+  let arr = ((BAR ? BAR.threads : s.usage.threads[UI.win]) || []).slice();
   const one = provs().length === 1 ? UI.prov : null;
   if (one) arr = arr.filter((t) => t.by_prov[one] > 0).sort((a, b) => b.by_prov[one] - a.by_prov[one]);
   const val = (t) => (k === "cost" ? (one ? t.by_prov[one] : t.cost) : t.tok);
@@ -502,6 +550,7 @@ function privatize(raw) {
 }
 document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
+  if (seg.dataset.k === "win") selBar = null;
   UI[seg.dataset.k] = b.dataset.v; localStorage.setItem("fc-ui", JSON.stringify(UI)); renderUsage(STATE);
 }));
 $("#refresh").onclick = async () => { $("#refresh").textContent = "Refreshing"; await fetch("api/refresh"); setTimeout(() => { $("#refresh").textContent = "Refresh"; load(); }, 8000); };

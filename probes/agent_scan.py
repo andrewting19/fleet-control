@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fleet Control agent-usage scan. Reads Codex rollouts (~/.codex/sessions), Claude Code
 transcripts (~/.claude/projects) and Antigravity CLI transcripts (Gemini; ~/.gemini/antigravity-cli and the
-Antigravity provider folders of T3 Code) and prints token use per session in hourly buckets.
+Antigravity provider folders of T3 Code) and prints token use per session in time buckets: 5 minutes for the
+last FINE seconds, then one hour (older 5-minute buckets merge into their hour, so the output stays small).
 It is incremental: it keeps a byte offset per file in ~/.cache/fleet-control/scan-state.json,
 so later runs read only new lines. Bucket values: [uncached_in, cache_read, cache_write, out, requests, cache_write_1h]
 (cache_write_1h is the part of cache_write that went to the 1-hour cache).
@@ -10,6 +11,8 @@ A request with a large prompt is counted under "<model>@L<k>" (for example gpt-6
 import datetime, glob, json, os, re, sqlite3, sys, time, urllib.parse
 
 KEEP = 8 * 86400
+STEP = 300  # bucket size for recent use
+FINE = 26 * 3600  # keep 5-minute buckets this long, so the 1h and 24h windows are exact
 STATE = os.path.expanduser("~/.cache/fleet-control/scan-state.json")
 HOME = os.path.expanduser("~")
 
@@ -49,9 +52,20 @@ def add(bk, t, model, unc, cr, cw, out, cw1h=0):
         if size > k * 1000:
             model = "%s@L%d" % (model, k)
             break
-    h = bk.setdefault(str(int(t // 3600) * 3600), {})
+    h = bk.setdefault(str(int(t // STEP) * STEP), {})
     v = h.setdefault(model, [0, 0, 0, 0, 0, 0])
     v[0] += unc; v[1] += cr; v[2] += cw; v[3] += out; v[4] += 1; v[5] += cw1h
+
+
+def compact(bk, fine):
+    """Merge 5-minute buckets older than fine into their hour bucket."""
+    for k in [k for k in bk if int(k) % 3600 and int(k) < fine]:
+        hour = bk.setdefault(str(int(k) // 3600 * 3600), {})
+        for m, v in bk.pop(k).items():
+            w = hour.setdefault(m, [0] * len(v))
+            w.extend([0] * (len(v) - len(w)))
+            for i, x in enumerate(v):
+                w[i] += x
 
 
 def text_of(content):
@@ -324,6 +338,7 @@ def main():
             fs["parent"] = os.path.basename(os.path.dirname(os.path.dirname(path)))
             fs["role"] = "subagent"
     cutoff = int((now - KEEP) // 3600) * 3600
+    fine = now - FINE
     for p in list(files):
         if p not in live:
             del files[p]
@@ -331,6 +346,7 @@ def main():
         bk = files[p].get("bk") or {}
         for h in [h for h in bk if int(h) < cutoff]:
             del bk[h]
+        compact(bk, fine)
     save_state(st)
     sessions = []
     for p, fs in files.items():

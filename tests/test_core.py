@@ -200,6 +200,37 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(m.price("gpt-6.1-sol@L272"), m.price("gpt-6.1-sol"))
 
 
+class UsageWindowTest(unittest.TestCase):
+    def test_last_hour_is_rolling_and_bars_have_threads(self):
+        from fleetctl import usage
+        from fleetctl.models import Models
+        now = 1800000000 + 5 * 60  # 5 minutes after a clock hour
+        v = [100, 0, 0, 0, 1]
+        bk = {str(now - 50 * 60 - now % 300): {"gpt-6.1-sol": v},  # last clock hour, 50 minutes ago
+              str(now - 2 * 3600 - now % 300): {"gpt-6.1-sol": v}}  # 2 hours ago
+        store = type("S", (), {})()
+        store.scans = {"h": {"ts": now, "sessions": [{"src": "codex", "sid": "s1", "cwd": "/w", "title": "T", "bk": bk, "last": now}]}}
+        out = usage.view(store, Models({}), lambda cwd: ("p", None), {}, now)
+        self.assertEqual(out["threads"]["1h"][0]["tok"], 100)
+        self.assertEqual(out["threads"]["24h"][0]["tok"], 200)
+        self.assertEqual(out["hours"][-1], now // 3600 * 3600)
+        self.assertEqual(list(out["series"]["p"].values())[0]["tok"][-2], 100)
+        # One chart bar (a clock hour) as its own time span: only the use 2 hours ago is in it.
+        hour = now // 3600 * 3600
+        bar = usage.view(store, Models({}), lambda cwd: ("p", None), {}, now, [("r", hour - 7200, hour - 3600)])
+        self.assertEqual(bar["threads"]["r"][0]["tok"], 100)
+        self.assertEqual(bar["proj_win"]["r"]["p"]["other"]["tok"], 100)
+        self.assertEqual(out["proj_win"]["1h"]["p"]["other"]["tok"], 100)
+
+    def test_probe_merges_old_fine_buckets(self):
+        import agent_scan
+        old, now = 1800000000, 1800000000 + 30 * 3600
+        bk = {str(old): {"m": [1, 0, 0, 0, 1, 0]}, str(old + 300): {"m": [1, 2, 3, 4, 1, 0]}, str(old + 600): {"m": [1, 0, 0, 0, 1, 0]},
+              str(now - 300): {"m": [5, 0, 0, 0, 1, 0]}}
+        agent_scan.compact(bk, now - agent_scan.FINE)
+        self.assertEqual(bk, {str(old): {"m": [3, 2, 3, 4, 3, 0]}, str(now - 300): {"m": [5, 0, 0, 0, 1, 0]}})
+
+
 class DemoTest(unittest.TestCase):
     def test_demo_state(self):
         cfg = config.load("/nonexistent")

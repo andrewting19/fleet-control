@@ -1,7 +1,9 @@
 """HTTP: the page (ui/) and its data (/api/state). Only clients in the allowed networks get an answer."""
 import http.server
 import ipaddress
+import json
 import os
+import urllib.parse
 
 from .config import ROOT
 
@@ -35,6 +37,13 @@ def serve(app):
             path = self.path.split("?")[0]
             if path == "/api/state":
                 return self.send(200, app.snapshot, "application/json")
+            if path == "/api/usage":
+                q = urllib.parse.parse_qs(self.path.partition("?")[2])
+                try:
+                    lo, hi = float(q["from"][0]), float(q["to"][0])
+                except (KeyError, ValueError):
+                    return self.send(400, b"from and to are required", "text/plain")
+                return self.send(200, json.dumps(app.usage_range(lo, hi), separators=(",", ":")).encode(), "application/json")
             if path == "/api/refresh":
                 app.refresh()
                 return self.send(200, b'{"ok":true}', "application/json")
