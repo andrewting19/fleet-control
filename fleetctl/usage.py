@@ -25,6 +25,8 @@ def _bucket():
 def view(store, models, projects, titles, now, windows=None):
     """windows: (name, from, to) time spans for the totals; the default is the last 1h, 24h and 7d."""
     windows = windows or [(wn, now - ws, float("inf")) for wn, ws in WINDOWS]
+    # Names from the scans of all hosts, then the title sources of this server.
+    titles = {**{k: v for sc in store.scans.values() for k, v in (sc.get("titles") or {}).items()}, **titles}
     # The chart has 168 clock hours (the last one is the current, partial hour). The window totals (1h, 24h, 7d)
     # count back from now: the probe keeps 5-minute buckets for the last 26 hours, so "1h" is the last 60 minutes.
     hour_now = int(now // 3600) * 3600
