@@ -222,6 +222,18 @@ class UsageWindowTest(unittest.TestCase):
         self.assertEqual(bar["proj_win"]["r"]["p"]["other"]["tok"], 100)
         self.assertEqual(out["proj_win"]["1h"]["p"]["other"]["tok"], 100)
 
+    def test_names_from_a_host_scan(self):
+        # A session that runs in T3 Code on another host gets its T3 thread name from that host's scan.
+        from fleetctl import usage
+        from fleetctl.models import Models
+        now = 1800000000
+        store = type("S", (), {})()
+        store.scans = {"h": {"ts": now, "titles": {"s1": {"title": "Sub task", "group": "t3:root", "group_title": "Root thread", "client": "T3 Code"}},
+                             "sessions": [{"src": "codex", "sid": "s1", "cwd": "/w", "title": "[T3 Code: the agent in ...", "orig": "T3 Code",
+                                           "bk": {str(now - 600): {"m": [1, 0, 0, 0, 1]}}, "last": now}]}}
+        t = usage.view(store, Models({}), lambda cwd: ("p", None), {}, now)["threads"]["1h"][0]
+        self.assertEqual((t["title"], t["client"]), ("Root thread", "T3 Code"))
+
     def test_probe_merges_old_fine_buckets(self):
         import agent_scan
         old, now = 1800000000, 1800000000 + 30 * 3600

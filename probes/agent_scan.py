@@ -311,6 +311,56 @@ def candidates(now):
     return out
 
 
+def codex_titles(codex_dir=None):
+    """Thread names that Codex saves in ~/.codex/session_index.jsonl."""
+    out = {}
+    try:
+        with open(os.path.join(codex_dir or os.path.join(HOME, ".codex"), "session_index.jsonl"), errors="ignore") as f:
+            for ln in f:
+                try:
+                    o = json.loads(ln)
+                except ValueError:
+                    continue
+                if o.get("thread_name") and o.get("id"):
+                    out[o["id"]] = {"title": o["thread_name"]}
+    except OSError:
+        pass
+    return out
+
+
+def t3_titles(path=None, only=None):
+    """Thread names from T3 Code, by native session id. A session of a delegated or forked thread joins its root thread
+    ("group"). only: a set of session ids to keep."""
+    path = path or os.path.join(HOME, ".t3", "userdata", "statev2.sqlite")
+    if not os.path.exists(path):
+        return {}
+    db = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)
+    try:
+        threads = {tid: (title, parent) for tid, title, parent in db.execute(
+            "select thread_id, title, json_extract(payload_json,'$.lineage.parentThreadId') from orchestration_v2_projection_threads")}
+        out = {}
+        # The native id is in the row id for Codex and Claude. Other drivers (Antigravity) keep it only in the payload.
+        for ptid, tid, nid in db.execute("select provider_thread_id, thread_id, json_extract(payload_json,'$.nativeThreadRef.nativeId') "
+                                         "from orchestration_v2_projection_provider_threads"):
+            if not tid or ("native-thread:" not in ptid and not nid):
+                continue
+            native = ptid.split("native-thread:", 1)[-1]
+            if native.startswith("pending"):
+                if not nid:
+                    continue
+                native = nid
+            if only is not None and native not in only:
+                continue
+            root, hops = tid, 0
+            while threads.get(root, (None, None))[1] and hops < 10:
+                root, hops = threads[root][1], hops + 1
+            out[native] = {"title": threads.get(tid, ("",))[0], "group": "t3:" + root,
+                           "group_title": threads.get(root, ("",))[0], "client": "T3 Code"}
+        return out
+    finally:
+        db.close()
+
+
 def main():
     now = time.time()
     st = load_state()
@@ -356,7 +406,15 @@ def main():
                          "title": fs.get("title") or "", "orig": fs.get("orig") or "", "parent": fs.get("parent"),
                          "role": fs.get("role"), "model": fs.get("model"), "first": fs.get("first"), "last": fs.get("last"),
                          "bk": fs["bk"]})
-    print(json.dumps({"ok": True, "home": HOME, "ts": now, "scan_ms": int((time.time() - now) * 1000), "sessions": sessions},
+    # Names of these sessions from the apps on this host, so a central server gets names from every host.
+    sids = {s["sid"] for s in sessions}
+    titles = {k: v for k, v in codex_titles().items() if k in sids}
+    try:
+        titles.update(t3_titles(only=sids))
+    except Exception:
+        pass
+    print(json.dumps({"ok": True, "home": HOME, "ts": now, "scan_ms": int((time.time() - now) * 1000), "sessions": sessions,
+                      "titles": titles},
                      separators=(",", ":")))
 
 
