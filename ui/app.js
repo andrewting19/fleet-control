@@ -95,16 +95,15 @@ function renderPools(s) {
   }
   provs.forEach((p) => renderPool(s, p));
 }
-// Pace: the use of the last 2 hours against the steady rates of the next 7 days (% of the pool per day).
+// Pace gauge: the use of the last 2 hours against the safe steady rate. The tick is the safe rate; the scale
+// is 0 to 2x safe. Numbers are in the tooltip.
 function paceHtml(P) {
   const r = P.recent_pct_day, k = P.pace;
-  if (r == null || !k) return "";
+  if (r == null || !k || !k.max) return "";
   const lo = k.min <= k.max ? k.min : null;
-  const cls = r > k.max * 1.15 ? "c-warn" : lo != null && r < lo * 0.85 ? "dim" : "c-ok";
-  const word = cls === "c-warn" ? "fast" : cls === "dim" ? "slow" : "on pace";
-  const tip = "Last 2 hours: " + r + "% of the pool per day. Up to " + k.max + "%/day lasts until resets refill the pool." +
-    (lo != null ? " Below " + lo + "%/day, some quota resets unused." : "");
-  return ' · <span class="' + cls + '" data-tip="' + esc(tip) + '">' + word + ": " + Math.round(r) + "%/day, safe " + Math.round(k.max) + "</span>";
+  const col = r > k.max * 1.15 ? "var(--warn)" : lo != null && r < lo * 0.85 ? "var(--dim)" : "var(--ok)";
+  const tip = "Last 2 hours: " + r + "%/day\nSafe: up to " + k.max + "%/day" + (lo != null ? "\nBelow " + lo + "%/day, quota resets unused" : "");
+  return '<span class="pace" data-tip="' + esc(tip) + '">pace<span class="pbar"><i style="width:' + Math.min(100, (50 * r) / k.max) + "%;background:" + col + '"></i><u></u></span></span>';
 }
 function renderPool(s, prov) {
   const P = (s.pools || {})[prov], el = $("#ac-" + prov), now = s.now;
@@ -116,7 +115,9 @@ function renderPool(s, prov) {
   else {
     const hr = (ts) => { const d = new Date(ts * 1000); return d.toLocaleDateString(undefined, { weekday: "short" }) + " " + d.toLocaleTimeString(undefined, { hour: "numeric" }).replace(":00", ""); };
     const dryAll = P.dry.map((d) => hr(d[0]) + (d[1] ? " to " + hr(d[1]) : " on")).join(", ");
-    head.innerHTML = "<b>" + Math.round(P.left_now) + "%</b> left" + (P.dry.length ? ' · <span class="c-warn" data-tip="Empty: ' + esc(dryAll) + '">empty ' + hr(P.dry[0][0]) + "</span>" : "") + paceHtml(P);
+    head.innerHTML = "<b>" + Math.round(P.left_now) + "%</b> left" + (P.dry.length ? ' · <span class="c-warn" data-tip="Empty: ' + esc(dryAll) + '">empty ' + hr(P.dry[0][0]) + "</span>" : "");
+    head.parentElement.querySelector(".pace")?.remove();
+    head.insertAdjacentHTML("afterend", paceHtml(P));
     const T = P.times, n = T.length, t0 = now - 7 * 86400, t1 = now + 7 * 86400, ni = P.now_idx;
     const W = 1400, H = 300, L = 40, R = 8, TP = 10, B = 26;
     const X = (t) => L + ((Math.max(t0, Math.min(t1, t)) - t0) / (t1 - t0)) * (W - L - R);
