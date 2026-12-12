@@ -102,6 +102,37 @@ class AccountsTest(unittest.TestCase):
         self.assertTrue(any(r[1] == "soon" for r in p["resets"]))
 
 
+class ProjectionTest(unittest.TestCase):
+    def test_demand_and_run_out(self):
+        # One plan unit of 2 accounts; "a" rises 1% per hour for 2 days, so the pool uses 0.5% of itself per hour.
+        now = 1800000000
+        hist = []
+        for k in range(48 * 30, -1, -1):  # every 2 minutes
+            t = now - 120 * k
+            hist.append([t, "openai", "a", 40 - k * 120 / 3600, now + 3 * 86400])
+            hist.append([t, "openai", "b", 0, now + 5 * 86400])
+        d = accounts.demand(hist, {"a", "b"}, {"a": 1, "b": 1}, now)
+        self.assertAlmostEqual(d, 0.01, places=4)  # plan units per hour
+        a = {"provider": "openai", "id": "a", "weekly_used": 40, "weekly_reset": now + 3 * 86400, "eta": None, "past": [[now, 40]]}
+        b = {"provider": "openai", "id": "b", "weekly_used": 0, "weekly_reset": now + 5 * 86400, "eta": None, "past": [[now, 0]]}
+        p = accounts.pools([a, b], {"openai": {}}, now, hist)["openai"]
+        self.assertEqual(p["demand_pct_day"], 12.0)
+        # "a" has 60% left at 1% per hour: it runs out in about 60 hours, before its reset in 72 hours. "b" does not.
+        self.assertAlmostEqual((a["eta"] - now) / 3600, 60, delta=1)
+        self.assertTrue(a["runs_out_before_reset"])
+        self.assertIsNone(b["eta"])
+
+    def test_signed_out_account_is_not_drained(self):
+        now = 1800000000
+        hist = [[now - 3600 * k, "openai", i, 10 + (5 - k if i == "b" else 0), now + 86400] for k in range(30, -1, -1) for i in ("a", "b")]
+        a = {"provider": "openai", "id": "a", "weekly_used": 10, "weekly_reset": now + 86400, "status": "signed_out", "eta": None, "past": [[now, 10]]}
+        b = {"provider": "openai", "id": "b", "weekly_used": 15, "weekly_reset": now + 2 * 86400, "eta": None, "past": [[now, 15]]}
+        p = accounts.pools([a, b], {"openai": {}}, now, hist)["openai"]
+        k = p["times"].index(next(t for t in p["times"] if t > now + 6 * 3600))
+        self.assertEqual(p["bands"]["a"][k], p["bands"]["a"][p["now_idx"]])
+        self.assertLess(p["bands"]["b"][k], p["bands"]["b"][p["now_idx"]])
+
+
 class SourcesTest(unittest.TestCase):
     def test_account_without_quota_stays_in_pool(self):
         now = time.time()
@@ -112,7 +143,7 @@ class SourcesTest(unittest.TestCase):
             acct_hist = [[int(now - 7200), "openai", "a", 40, now + 3 * 86400], [int(now - 7200), "openai", "b", 9, now + 86400]]
 
         av = accounts.view(Store, now)
-        self.assertEqual((av[0]["weekly_used"], av[0]["rate"], av[0]["status"]), (40, 0.0, "signed_out"))
+        self.assertEqual((av[0]["weekly_used"], av[0]["status"]), (40, "signed_out"))
         p = accounts.pools(av, {"openai": {}}, now)["openai"]
         self.assertEqual(sorted(p["bands"]), ["a", "b"])
         self.assertAlmostEqual(p["left_now"], (60 + 90) / 2, places=1)

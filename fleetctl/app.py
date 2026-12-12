@@ -97,8 +97,10 @@ class App:
                 def add(level, area, text, who=None, fix=None):
                     found.append({"level": level, "area": area, "text": text, "who": who, "fix": fix})
 
+                prov_all = {k: self.cfg["providers"][k] for k in self.cfg["providers"]}
+                pl = accounts.pools(av, prov_all, now, st.acct_hist)  # also sets each account's run-out time
                 hosts.issues(hv, add)
-                accounts.issues(av, self.cfg["providers"], st.source_issues, now, add)
+                accounts.issues(av, self.cfg["providers"], st.source_issues, now, add, pl)
                 for k, e in st.errors.items():
                     if now - e["at"] < 1800 and not k.startswith("probe:"):
                         add("warn", "collector", "%s failed: %s" % (k, e["msg"][:120]))
@@ -107,7 +109,7 @@ class App:
                 used = {a["provider"] for a in av} | {p for s in uv["series"].values() for p in s}
                 prov = {k: {f: v[f] for f in ("name", "color", "icon")} for k, v in self.cfg["providers"].items() if k in used}
                 snap = {"now": now, "level": level, "issues": found, "hosts": hv, "accounts": av,
-                        "pools": accounts.pools(av, {k: self.cfg["providers"][k] for k in prov}, now), "usage": uv,
+                        "pools": {k: v for k, v in pl.items() if k in prov}, "usage": uv,
                         "meta": {"title": self.cfg["title"], "providers": prov, "project_colors": self.cfg["ui"]["project_colors"],
                                  "demo": self.demo},
                         "updated": st.updated, "errors": st.errors, "started": st.started}

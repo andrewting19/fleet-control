@@ -5,6 +5,11 @@ import time
 from .util import WEEK, rel, ts
 
 PAST_STEP = 600  # seconds between graph points before now
+# Projected demand: a weighted average of the pool's hourly use in which each hour counts half as much as the hour
+# 24 hours later. A backtest on 4 months of request logs and 8 days of quota samples (see docs/projection.md) found
+# this close to the best predictor of the next 6 hours to 7 days; the old rule (the larger of the last ~6 hours and
+# the week average) predicted about 40% too much.
+HALF_LIFE = 24 * 3600
 
 FIELDS = ("provider", "id", "label", "plan", "weekly_used", "weekly_reset", "short_used", "short_reset", "status",
           "status_text", "active", "resets", "credits")
@@ -72,30 +77,44 @@ def view(store, now):
                 a = v
         used, reset = a["weekly_used"], a["weekly_reset"]
         if used is not None and reset:
-            rate, src = _rate(store.acct_hist, a, now)
-            if v.get("quota_stale"):
-                rate, src = 0.0, "no quota data"
-            v["rate"], v["rate_src"] = rate, src
-            v["eta"] = now if used >= 100 else (now + (100 - used) / rate * 3600 if rate and rate > 0.01 else None)
-            v["runs_out_before_reset"] = bool(v["eta"] and v["eta"] < reset and used < 100)
+            # The run-out time comes from the pool projection (pools), so it agrees with the dotted line.
+            v["eta"] = now if used >= 100 else None
+            v["runs_out_before_reset"] = False
             v["past"] = _past(store.acct_hist, a, now)
         out.append(v)
     return out
 
 
-def _rate(hist, a, now):
-    """Weekly % per hour: from the history of this week (about the last 6 hours), else the week average."""
-    used, reset = a["weekly_used"], a["weekly_reset"]
-    same = [x for x in hist if x[2] == a["id"] and x[4] and abs(x[4] - reset) < 3600 and now - x[0] >= 3 * 3600]
-    if same:
-        newest = max(same, key=lambda x: x[0])
-        ref = newest if now - newest[0] <= 8 * 3600 else min(same, key=lambda x: abs((now - x[0]) - 6 * 3600))
-        dt = (now - ref[0]) / 3600
-        return round(max(0.0, (used - ref[3]) / dt), 2), "last %.0fh" % dt
-    start = reset - WEEK
-    if now - start > 3600:
-        return round(used / ((now - start) / 3600), 2), "week avg"
-    return None, None
+def demand(hist, ids, W, now):
+    """Pool use per hour (plan units) to project: a weighted average of the hourly use in the history, newest
+    hours first (HALF_LIFE). Use of one account is the change of its weekly %; after a reset, the % that it shows.
+    None if the history covers less than 12 hours."""
+    by = {}
+    for t, _, i, u, r in hist:
+        if i in ids and u is not None and r:
+            by.setdefault(i, []).append((t, u, r))
+    first = min((xs[0][0] for xs in by.values() if xs), default=now)
+    if now - first < 12 * 3600:
+        return None
+    hourly, acct = {}, {}
+    for i, xs in by.items():
+        xs.sort()
+        for (_, ua, ra), (tb, ub, rb) in zip(xs, xs[1:]):
+            # Net change, so a % that goes down a little (some providers count a rolling window) cancels the rises.
+            # A new reset time or a large drop is a reset: the use after it is the % shown.
+            d = ub - ua if abs(rb - ra) < 3600 and ub >= ua - 10 else ub
+            if d:
+                k = int((now - tb) // 3600)
+                acct[(i, k)] = acct.get((i, k), 0.0) + W[i] * d / 100
+    for (i, k), d in acct.items():
+        hourly[k] = hourly.get(k, 0.0) + max(0.0, d)  # an account's net fall in one hour is not negative use
+    hours = int((now - first) // 3600)  # full hours only: the oldest, partial hour would count as low use
+    num = den = 0.0
+    for k in range(hours):
+        w = 0.5 ** (k * 3600 / HALF_LIFE)
+        num += w * hourly.get(k, 0.0)
+        den += w
+    return max(0.0, num / den)
 
 
 def _past(hist, a, now):
@@ -137,11 +156,12 @@ def interp(pts, t):
     return pts[-1][1]
 
 
-def pools(accounts, providers, now):
+def pools(accounts, providers, now, hist=()):
     """One pool per provider. Values are % of the whole pool left. Each account is a band sized by its plan weight.
-    Projection: the pool drains at the recent total rate (or this week's average, if higher), from the account
-    with the closest reset first, as a router that burns the soonest-resetting quota first. A reset puts back that
-    account's share."""
+    Projection: the pool drains at its projected demand (see demand), from the account with the closest reset
+    first, as a router that burns the soonest-resetting quota first. A signed-out account or one without quota data
+    is not drained. A reset puts back that account's share. Sets each account's run-out time ("eta") from the same
+    projection."""
     out = {}
     for prov, meta in providers.items():
         acc = [a for a in accounts if a["provider"] == prov and a.get("weekly_used") is not None and a.get("weekly_reset")]
@@ -160,23 +180,29 @@ def pools(accounts, providers, now):
             for a in acc:
                 u = interp(a.get("past"), t)
                 bands[a["id"]].append(None if u is None else round(W[a["id"]] * (100 - min(100, u)) / tot, 2))
-        recent = sum(W[a["id"]] * (a.get("rate") or 0) / 100 for a in acc)
-        avg = 0.0
-        for a in acc:
-            el = (now - (a["weekly_reset"] - WEEK)) / 3600
-            if el > 12:
-                avg += W[a["id"]] * min(100, a["weekly_used"]) / el / 100
-        demand = max(recent, avg)  # plan units per hour
+        dem = demand(hist, set(W), W, now)
+        if dem is None:  # little history: this week's average
+            dem = 0.0
+            for a in acc:
+                el = (now - (a["weekly_reset"] - WEEK)) / 3600
+                if el > 12:
+                    dem += W[a["id"]] * min(100, a["weekly_used"]) / el / 100
+        usable = {a["id"] for a in acc if a.get("status") != "signed_out" and not a.get("quota_stale")}
+        byid = {a["id"]: a for a in acc}
         left = {a["id"]: W[a["id"]] * (100 - min(100, a["weekly_used"])) / 100 for a in acc}
         nxt = {a["id"]: a["weekly_reset"] for a in acc}
         resets, prev = [], now
         for i in range(1, 169):
             t = h0 + 3600 * i
-            need = demand * (t - prev) / 3600
-            for e in sorted(left, key=lambda e: nxt[e]):
+            need = dem * (t - prev) / 3600
+            for e in sorted(usable, key=lambda e: nxt[e]):
                 take = min(left[e], need)
                 left[e] -= take
                 need -= take
+                if left[e] <= 1e-9 and take > 0 and byid[e].get("eta") is None and t < byid[e]["weekly_reset"]:
+                    # Ran out in this hour: interpolate inside the hour.
+                    byid[e]["eta"] = int(t - need / dem * 3600) if dem else t
+                    byid[e]["runs_out_before_reset"] = True
             for e in left:
                 while nxt[e] <= t:
                     resets.append([int(nxt[e]), e, round(100 * W[e] / tot, 1)])
@@ -197,11 +223,11 @@ def pools(accounts, providers, now):
         if start:
             dry.append([start, None])
         out[prov] = {"times": times, "now_idx": ni, "bands": bands, "total": total, "weights": W, "units": tot,
-                     "demand_pct_day": round(100 * demand * 24 / tot, 1), "resets": resets, "dry": dry, "left_now": total[ni]}
+                     "demand_pct_day": round(100 * dem * 24 / tot, 1), "resets": resets, "dry": dry, "left_now": total[ni]}
     return out
 
 
-def issues(accounts, providers, source_issues, now, add):
+def issues(accounts, providers, source_issues, now, add, pools=None):
     for a in accounts:
         name = "%s %s" % (providers.get(a["provider"], {}).get("name", a["provider"]), a["label"])
         if a["status"] == "signed_out":
@@ -213,10 +239,17 @@ def issues(accounts, providers, source_issues, now, add):
         if a.get("weekly_used") is not None and a["weekly_used"] >= 100:
             add("info", "account", "%s is at its weekly limit" % name)
         elif a.get("runs_out_before_reset") and a.get("eta"):
-            lvl = "warn" if a["eta"] - now < 2 * 86400 else "info"
-            add(lvl, "account", "%s will run out %s, before its reset %s" % (name, rel(a["eta"] - now), rel(a["weekly_reset"] - now)))
+            # With reset-first routing, one account running out before its reset is the plan. The pool warning below
+            # is the one that matters.
+            add("info", "account", "%s will run out %s, before its reset %s" % (name, rel(a["eta"] - now), rel(a["weekly_reset"] - now)))
         for r in a.get("resets") or []:
             if r.get("expires") and 0 < r["expires"] - now < 3 * 86400:
                 add("info", "account", "%s: a reset expires %s" % (name, rel(r["expires"] - now)))
+    for prov, P in (pools or {}).items():
+        if P.get("dry"):
+            start, end = P["dry"][0]
+            lvl = "warn" if start - now < 2 * 86400 else "info"
+            add(lvl, "account", "%s pool will be empty %s%s, at the current pace" % (
+                providers.get(prov, {}).get("name", prov), rel(start - now), ", until a reset " + rel(end - now) if end else ""))
     for i in source_issues:
         add(i.get("level", "warn"), i.get("area", "account"), i["text"], i.get("who"), i.get("fix"))
