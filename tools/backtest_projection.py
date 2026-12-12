@@ -55,13 +55,13 @@ def proj(mod, t, p, H):
     St.accounts = accs; St.acct_hist = h
     av = mod.view(St, t)
     prov = {p: PROVIDERS[p]}
-    pl = mod.pools(av, prov, t, h) if mod is new else mod.pools(av, prov, t)
+    pl = mod.pools(av, prov, t, h)
     if p not in pl: return None
     P = pl[p]; ts = P['times']; k = min(range(len(ts)), key=lambda k: abs(ts[k] - (t + H * 3600)))
     return P['total'][k]
 t0, t1 = T[0] + 36 * 3600, T[-1]
 for p in ('openai', 'anthropic', 'google'):
-    for H in (6, 24, 72):
+    for H in (2, 6, 24, 72):
         eo = []; en = []; bo = []; bn = []
         t = t0
         while t + H * 3600 <= t1:

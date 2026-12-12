@@ -95,6 +95,17 @@ function renderPools(s) {
   }
   provs.forEach((p) => renderPool(s, p));
 }
+// Pace: the use of the last 2 hours against the steady rates of the next 7 days (% of the pool per day).
+function paceHtml(P) {
+  const r = P.recent_pct_day, k = P.pace;
+  if (r == null || !k) return "";
+  const lo = k.min <= k.max ? k.min : null;
+  const cls = r > k.max * 1.15 ? "c-warn" : lo != null && r < lo * 0.85 ? "dim" : "c-ok";
+  const word = cls === "c-warn" ? "fast" : cls === "dim" ? "slow" : "on pace";
+  const tip = "Last 2 hours: " + r + "% of the pool per day. Up to " + k.max + "%/day lasts until resets refill the pool." +
+    (lo != null ? " Below " + lo + "%/day, some quota resets unused." : "");
+  return ' · <span class="' + cls + '" data-tip="' + esc(tip) + '">' + word + ": " + Math.round(r) + "%/day, safe " + Math.round(k.max) + "</span>";
+}
 function renderPool(s, prov) {
   const P = (s.pools || {})[prov], el = $("#ac-" + prov), now = s.now;
   const accts = s.accounts.filter((a) => a.provider === prov).sort((x, y) => (y.weekly_reset || 0) - (x.weekly_reset || 0));
@@ -105,7 +116,7 @@ function renderPool(s, prov) {
   else {
     const hr = (ts) => { const d = new Date(ts * 1000); return d.toLocaleDateString(undefined, { weekday: "short" }) + " " + d.toLocaleTimeString(undefined, { hour: "numeric" }).replace(":00", ""); };
     const dryAll = P.dry.map((d) => hr(d[0]) + (d[1] ? " to " + hr(d[1]) : " on")).join(", ");
-    head.innerHTML = "<b>" + Math.round(P.left_now) + "%</b> left" + (P.dry.length ? ' · <span class="c-warn" data-tip="Empty: ' + esc(dryAll) + '">empty ' + hr(P.dry[0][0]) + "</span>" : "");
+    head.innerHTML = "<b>" + Math.round(P.left_now) + "%</b> left" + (P.dry.length ? ' · <span class="c-warn" data-tip="Empty: ' + esc(dryAll) + '">empty ' + hr(P.dry[0][0]) + "</span>" : "") + paceHtml(P);
     const T = P.times, n = T.length, t0 = now - 7 * 86400, t1 = now + 7 * 86400, ni = P.now_idx;
     const W = 1400, H = 300, L = 40, R = 8, TP = 10, B = 26;
     const X = (t) => L + ((Math.max(t0, Math.min(t1, t)) - t0) / (t1 - t0)) * (W - L - R);
