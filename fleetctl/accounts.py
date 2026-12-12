@@ -10,6 +10,7 @@ PAST_STEP = 600  # seconds between graph points before now
 # this close to the best predictor of the next 6 hours to 7 days; the old rule (the larger of the last ~6 hours and
 # the week average) predicted about 40% too much.
 HALF_LIFE = 24 * 3600
+RECENT = 2 * 3600  # the pace line compares the use of this many seconds with the steady rates
 
 FIELDS = ("provider", "id", "label", "plan", "weekly_used", "weekly_reset", "short_used", "short_reset", "status",
           "status_text", "active", "resets", "credits")
@@ -85,18 +86,15 @@ def view(store, now):
     return out
 
 
-def demand(hist, ids, W, now):
-    """Pool use per hour (plan units) to project: a weighted average of the hourly use in the history, newest
-    hours first (HALF_LIFE). Use of one account is the change of its weekly %; after a reset, the % that it shows.
-    None if the history covers less than 12 hours."""
+def _hourly(hist, ids, W):
+    """Pool use per hour ago (plan units), keyed by full hours before now, and the time of the first sample.
+    Use of one account is the change of its weekly %; after a reset, the % that it shows."""
     by = {}
     for t, _, i, u, r in hist:
         if i in ids and u is not None and r:
             by.setdefault(i, []).append((t, u, r))
-    first = min((xs[0][0] for xs in by.values() if xs), default=now)
-    if now - first < 12 * 3600:
-        return None
-    hourly, acct = {}, {}
+    first = min((xs[0][0] for xs in by.values() if xs), default=None)
+    acct = {}
     for i, xs in by.items():
         xs.sort()
         for (_, ua, ra), (tb, ub, rb) in zip(xs, xs[1:]):
@@ -104,10 +102,27 @@ def demand(hist, ids, W, now):
             # A new reset time or a large drop is a reset: the use after it is the % shown.
             d = ub - ua if abs(rb - ra) < 3600 and ub >= ua - 10 else ub
             if d:
-                k = int((now - tb) // 3600)
-                acct[(i, k)] = acct.get((i, k), 0.0) + W[i] * d / 100
-    for (i, k), d in acct.items():
+                acct[(i, tb)] = acct.get((i, tb), 0.0) + W[i] * d / 100
+    return acct, first
+
+
+def _bucket(acct, now):
+    hourly, per = {}, {}
+    for (i, tb), d in acct.items():
+        k = int((now - tb) // 3600)
+        per[(i, k)] = per.get((i, k), 0.0) + d
+    for (i, k), d in per.items():
         hourly[k] = hourly.get(k, 0.0) + max(0.0, d)  # an account's net fall in one hour is not negative use
+    return hourly
+
+
+def demand(hist, ids, W, now):
+    """Pool use per hour (plan units) to project: a weighted average of the hourly use in the history, newest
+    hours first (HALF_LIFE). None if the history covers less than 12 hours."""
+    acct, first = _hourly(hist, ids, W)
+    if first is None or now - first < 12 * 3600:
+        return None
+    hourly = _bucket(acct, now)
     hours = int((now - first) // 3600)  # full hours only: the oldest, partial hour would count as low use
     num = den = 0.0
     for k in range(hours):
@@ -115,6 +130,64 @@ def demand(hist, ids, W, now):
         num += w * hourly.get(k, 0.0)
         den += w
     return max(0.0, num / den)
+
+
+def recent(hist, ids, W, now, span=RECENT):
+    """Pool use per hour (plan units) over the last span seconds. None if the history is shorter than span."""
+    acct, first = _hourly(hist, ids, W)
+    if first is None or now - first < span:
+        return None
+    per = {}
+    for (i, tb), d in acct.items():
+        if now - tb < span:
+            per[i] = per.get(i, 0.0) + d
+    return sum(max(0.0, d) for d in per.values()) * 3600 / span
+
+
+def _steady(acc, W, usable, now, rate, hours=168):
+    """Drain the pool at a constant rate (plan units per hour), reset-first, for hours.
+    Returns (ran_dry, unused units lost at resets)."""
+    left = {a["id"]: W[a["id"]] * (100 - min(100, a["weekly_used"])) / 100 for a in acc}
+    nxt = {a["id"]: a["weekly_reset"] for a in acc}
+    h0 = int(now // 3600) * 3600
+    prev, lost, dry = now, 0.0, False
+    for i in range(1, hours + 1):
+        t = h0 + 3600 * i
+        need = rate * (t - prev) / 3600
+        for e in sorted(usable, key=lambda e: nxt[e]):
+            take = min(left[e], need)
+            left[e] -= take
+            need -= take
+        if need > 1e-6:
+            dry = True
+        for e in left:
+            while nxt[e] <= t:
+                if e in usable:
+                    lost += left[e]
+                left[e] = W[e]
+                nxt[e] += WEEK
+        prev = t
+    return dry, lost
+
+
+def pace(acc, W, usable, now, tot):
+    """Steady rates, in % of the pool per day: "max" is the highest rate that does not run the pool dry in the
+    next 7 days; "min" is the lowest rate that leaves no more than 1% of the pool unused at the resets."""
+    if not usable:
+        return None
+    top = 2 * tot  # 200% of the pool per hour: more than any pool can supply
+    lo, hi = 0.0, top
+    for _ in range(40):
+        m = (lo + hi) / 2
+        lo, hi = (lo, m) if _steady(acc, W, usable, now, m)[0] else (m, hi)
+    mx = lo
+    lo, hi = 0.0, top
+    for _ in range(40):
+        m = (lo + hi) / 2
+        lo, hi = (lo, m) if _steady(acc, W, usable, now, m)[1] <= 0.01 * tot else (m, hi)
+    mn = hi
+    day = lambda r: round(100 * r * 24 / tot, 1)
+    return {"max": day(mx), "min": day(mn)}
 
 
 def _past(hist, a, now):
@@ -222,8 +295,11 @@ def pools(accounts, providers, now, hist=()):
                 start = None
         if start:
             dry.append([start, None])
+        rec = recent(hist, set(W), W, now)
         out[prov] = {"times": times, "now_idx": ni, "bands": bands, "total": total, "weights": W, "units": tot,
-                     "demand_pct_day": round(100 * dem * 24 / tot, 1), "resets": resets, "dry": dry, "left_now": total[ni]}
+                     "demand_pct_day": round(100 * dem * 24 / tot, 1),
+                     "recent_pct_day": None if rec is None else round(100 * rec * 24 / tot, 1),
+                     "pace": pace(acc, W, usable, now, tot), "resets": resets, "dry": dry, "left_now": total[ni]}
     return out
 
 
