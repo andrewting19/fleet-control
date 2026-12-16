@@ -1,6 +1,7 @@
 """Load and check config.toml. Every key has a default, so a minimal config works.
 See config.example.toml for all keys."""
 import copy
+import datetime
 import os
 import tomllib
 
@@ -21,6 +22,9 @@ DEFAULTS = {
     "accounts": [{"type": "codex"}],
     "titles": [{"type": "codex"}],
     "providers": {},
+    # Plan changes that are scheduled (a downgrade at the end of a billing period) or that happened. See
+    # config.example.toml. The pooled chart and the projection use the weight of the plan at each time.
+    "plan_changes": [],
     "projects": [],
     "project_defaults": True,
     "prices": {},
@@ -33,7 +37,8 @@ PROVIDERS = {
     "openai": {"name": "GPT", "color": "#10a37f", "icon": "openai", "match": ["gpt", "codex", r"^o\d"],
                "plan_weights": {"plus": 1, "pro": 5, "promax": 20, "pro_max": 20}},
     "anthropic": {"name": "Claude", "color": "#d97757", "icon": "claude", "match": ["claude", "^opus", "^sonnet", "^haiku", "^fable"],
-                  "plan_weights": {"pro": 1, "max_5x": 5, "max_20x": 10, "max": 5, "ultra": 10}},
+                  "plan_weights": {"pro": 1, "claude_pro": 1, "default_claude_ai": 1, "max_5x": 5, "max_20x": 10, "max": 5,
+                                   "ultra": 10}},
     "google": {"name": "Gemini", "color": "#4796e3", "icon": "gemini", "match": ["gemini"], "plan_weights": {}},
     "xai": {"name": "Grok", "color": "#9ca3af", "icon": "x", "match": ["grok"], "plan_weights": {}},
 }
@@ -98,3 +103,22 @@ def check(cfg):
     for r in cfg["projects"]:
         if "match" not in r:
             raise ConfigError("every [[projects]] rule needs match")
+    for c in cfg["plan_changes"]:
+        if not c.get("account") or not c.get("at") or not c.get("plan"):
+            raise ConfigError("every [[plan_changes]] entry needs account, at and plan")
+        c["t"] = change_time(c["at"])
+
+
+def change_time(v):
+    """Epoch seconds of a plan change. A date alone means 00:00 local time on that day; a time without a zone
+    is local time."""
+    if isinstance(v, str):
+        try:
+            v = datetime.datetime.fromisoformat(v)
+        except ValueError:
+            raise ConfigError("plan_changes: at = %r is not a date (use 2027-01-07 or 2027-01-07T12:30)" % v)
+    if isinstance(v, datetime.datetime):
+        return v.timestamp()
+    if isinstance(v, datetime.date):
+        return datetime.datetime(v.year, v.month, v.day).timestamp()
+    raise ConfigError("plan_changes: at = %r is not a date" % (v,))

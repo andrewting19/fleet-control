@@ -101,6 +101,37 @@ class AccountsTest(unittest.TestCase):
         self.assertAlmostEqual(p["bands"]["late"][k], p["bands"]["late"][ni], places=1)  # late untouched
         self.assertTrue(any(r[1] == "soon" for r in p["resets"]))
 
+    def test_downgrade_is_drained_first_and_shrinks_the_pool(self):
+        now = 1_800_000_000
+        prov = {"anthropic": {"plan_weights": {"pro": 1, "max_20x": 10}}}
+        # "big" downgrades to pro in 2 days, before its reset in 6 days; "small" resets in 3 days.
+        big = {"provider": "anthropic", "id": "big", "label": "big@x", "plan": "max_20x", "weekly_used": 10, "weekly_reset": now + 6 * 86400,
+               "past": [[now - 86400, 0], [now, 10]]}
+        small = {"provider": "anthropic", "id": "small", "plan": "pro", "weekly_used": 0, "weekly_reset": now + 3 * 86400,
+                 "past": [[now - 86400, 0], [now, 0]]}
+        # "was" moved from max_20x to pro 1 day ago: before that, its band uses the max_20x size.
+        was = {"provider": "anthropic", "id": "was", "plan": "pro", "weekly_used": 0, "weekly_reset": now + 4 * 86400,
+               "past": [[now - 2 * 86400, 50], [now, 0]]}
+        changes = [{"account": "BIG@x", "t": now + 2 * 86400, "plan": "pro"},
+                   {"account": "was", "t": now - 86400, "plan": "pro", "from": "max_20x"}]
+        p = accounts.pools([big, small, was], prov, now, (), changes)["anthropic"]
+        T, ni = p["times"], p["now_idx"]
+        at = lambda t: min(range(len(T)), key=lambda k: abs(T[k] - t))
+        # Before the downgrade, only "big" is drained (its quota above pro is lost at the downgrade).
+        k1 = at(now + 86400)
+        self.assertLess(p["bands"]["big"][k1], p["bands"]["big"][ni])
+        self.assertAlmostEqual(p["bands"]["small"][k1], 100 / 12, places=1)  # untouched, in a pool of 12 units
+        # After it, "big" is a pro-sized band, and the pool is 3 pro plans: small and was hold about 1/3 each.
+        k2 = at(now + 2 * 86400 + 3600)
+        self.assertLess(p["bands"]["big"][k2], 100 / 3)
+        self.assertAlmostEqual(p["bands"]["small"][k2], 100 / 3, delta=2)
+        self.assertAlmostEqual(p["bands"]["was"][k2], 100 / 3, delta=0.1)
+        self.assertEqual([d[1] for d in p["downgrades"]], ["big"])
+        self.assertTrue(big["plan_change"]["before_reset"])
+        # In the past, "was" had the max_20x size: 50% left of 10 units in a pool of 21 units.
+        k0 = at(now - 2 * 86400)
+        self.assertAlmostEqual(p["bands"]["was"][k0], 100 * 10 * 0.5 / 21, places=0)
+
 
 class ProjectionTest(unittest.TestCase):
     def test_demand_and_run_out(self):
