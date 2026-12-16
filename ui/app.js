@@ -123,6 +123,10 @@ function renderPool(s, prov) {
     const X = (t) => L + ((Math.max(t0, Math.min(t1, t)) - t0) / (t1 - t0)) * (W - L - R);
     const Y = (v) => TP + (1 - v / 100) * (H - TP - B);
     const ids = accts.map((a) => a.id).filter((e) => P.bands[e]);
+    // Plan weight of an account at a time (plan changes resize its band), and the pool size then.
+    const steps = (P.plan_steps || []).slice().sort((x, y) => x[0] - y[0]);
+    const wAt = (e, t) => { const st = steps.filter((s) => s[1] === e); let w = st.length ? st[0][2] : P.weights[e]; for (const s of st) if (t >= s[0]) w = s[3]; return w; };
+    const uAt = (t) => ids.reduce((a, e) => a + wAt(e, t), 0);
     let g = '<rect x="' + X(now) + '" y="' + TP + '" width="' + (X(t1) - X(now)) + '" height="' + (H - TP - B) + '" fill="rgba(255,255,255,.025)"/>';
     for (const v of [0, 50, 100]) g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#26282d"/><text x="' + (L - 6) + '" y="' + (Y(v) + 4) + '" fill="#5c6068" font-size="12" text-anchor="end">' + v + "%</text>";
     for (let d = new Date(new Date(t0 * 1000).setHours(24, 0, 0, 0)); d.getTime() / 1000 < t1; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
@@ -151,6 +155,11 @@ function renderPool(s, prov) {
       g += '<path d="' + top + '" fill="none" stroke="#e4e5e7" stroke-width="1.4"' + (past ? "" : ' stroke-dasharray="4 4"') + "/>";
     }
     for (const r of P.resets) { const a = accts.find((x) => x.id === r[1]); if (a) g += '<circle cx="' + X(r[0]) + '" cy="' + (TP + 3) + '" r="4" fill="' + a._c + '" data-tip="' + esc(a.label) + " resets " + whenShort(r[0]) + ", adds " + r[2] + '% of the pool"></circle>'; }
+    for (const s of steps) if (s[0] > t0 && s[0] < t1) {
+      const a = accts.find((x) => x.id === s[1]); if (!a) continue;
+      const x = X(s[0]), y = TP + 3, lost = (P.downgrades || []).find((d) => d[1] === s[1] && Math.abs(d[0] - s[0]) < 3600);
+      g += '<path d="M' + (x - 5) + " " + (y - 3) + " L" + (x + 5) + " " + (y - 3) + " L" + x + " " + (y + 5) + ' Z" fill="' + a._c + '" data-tip="' + esc(a.label) + (s[0] > now ? " moves to " : " moved to ") + esc(String(s[4]).replace(/_/g, " ")) + " " + whenShort(s[0]) + (lost && lost[2] ? ", loses " + lost[2] + "% of the pool" : "") + '"></path>';
+    }
     for (const a of accts) for (const r of a.resets || []) if (r.weekly && r.expires && r.expires < t1) {
       const x = X(r.expires), y = H - B - 9;
       g += '<path d="M' + x + " " + (y - 4) + " L" + (x + 4) + " " + y + " L" + x + " " + (y + 4) + " L" + (x - 4) + " " + y + ' Z" fill="none" stroke="' + a._c + '" stroke-width="1.4" data-tip="Free reset of ' + esc(a.label) + " expires " + whenShort(r.expires) + '"></path>';
@@ -168,7 +177,7 @@ function renderPool(s, prov) {
       hv.setAttribute("x1", x); hv.setAttribute("x2", x); hv.setAttribute("visibility", "visible");
       if (!ok[k]) return showTip(e, '<div class="mut">' + when(t) + "</div>No data yet");
       const tot = ids.reduce((a, em) => a + P.bands[em][k], 0);
-      const rows = ids.slice().reverse().map((em) => { const a = accts.find((x) => x.id === em), own = (100 * P.bands[em][k]) / ((100 * P.weights[em]) / P.units);
+      const rows = ids.slice().reverse().map((em) => { const a = accts.find((x) => x.id === em), own = (P.bands[em][k] * uAt(T[k])) / wAt(em, T[k]);
         return '<div class="r"><span><span class="sw" style="background:' + a._c + '"></span>' + esc(short(a.label)) + '</span><span class="mut">' + Math.round(own) + "% of its limit</span></div>"; }).join("");
       showTip(e, '<div class="mut">' + when(T[k]) + (T[k] > now ? " · projected" : "") + '</div><div class="r"><span>Pool left</span><b>' + Math.round(tot) + "%</b></div>" + rows);
     };
@@ -188,6 +197,7 @@ function renderPool(s, prov) {
     else if (a.weekly_used == null) { note = "no quota data"; cls = "c-warn"; }
     else if (a.weekly_used >= 100) { note = "empty until reset"; cls = "mut"; }
     else if (a.runs_out_before_reset && a.eta) { note = "runs out " + whenShort(a.eta); cls = a.eta - s.now < 86400 ? "c-crit" : "c-warn"; }
+    else if (a.plan_change) { note = "moves to " + a.plan_change.plan.replace(/_/g, " ") + " " + dateOnly(a.plan_change.at) + (a.plan_change.before_reset ? ", use first" : ""); cls = a.plan_change.before_reset ? "c-warn" : "mut"; }
     const fr = (a.resets || []).filter((r) => r.weekly), exps = fr.map((r) => r.expires).filter(Boolean).sort((x, y) => x - y);
     const frs = a.resets == null ? '<span class="dim">?</span>' : fr.length ? '<span data-tip="Expire: ' + esc(exps.map(dateOnly).join(", ")) + '">' + fr.length + (exps.length ? ' <span class="mut">· ' + dateOnly(exps[0]) + "</span>" : "") + "</span>" : '<span class="dim">0</span>';
     const share = P && P.weights[a.id] ? Math.round((100 * P.weights[a.id]) / P.units) + "% of pool" : "";

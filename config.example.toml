@@ -84,6 +84,20 @@ type = "codex"               # names from ~/.codex/session_index.jsonl
 
 # [providers.openai]
 # plan_weights = { plus = 1, pro = 5, pro_max = 20 }
+
+# Plan changes. A downgrade takes effect at the end of the billing period, and the quota above the new plan is
+# lost then. With an entry here, the projection drains that account first in its last week, the chart shrinks its
+# band at that time, and an issue says to use it first. Add past changes with "from", so that the chart keeps the
+# old size before the change. "at" is a date (00:00 local time) or a local date and time.
+# [[plan_changes]]
+# account = "me@example.com"     # label or id
+# at = 2027-01-07
+# plan = "pro"
+# [[plan_changes]]
+# account = "team@example.com"
+# at = 2026-12-15
+# from = "max_20x"
+# plan = "pro"
 # [providers.mistral]
 # name = "Mistral"
 # color = "#ff7000"

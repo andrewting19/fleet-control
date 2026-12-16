@@ -86,9 +86,49 @@ def view(store, now):
     return out
 
 
-def _hourly(hist, ids, W):
+def plan_steps(changes, accounts, providers, now):
+    """Plan changes per account from [[plan_changes]] in the config: {id: [(time, weight before, weight after, plan)]}.
+    An entry matches an account by id or label (case is ignored). A future change that the provider already shows
+    (the account has the new plan now) is skipped. The weight before a past change comes from "from"."""
+    out = {}
+    for c in changes or ():
+        key = str(c["account"]).lower()
+        for a in accounts:
+            if key not in (str(a["id"]).lower(), str(a.get("label") or "").lower()):
+                continue
+            if c.get("provider") and c["provider"] != a["provider"]:
+                continue
+            pw = providers.get(a["provider"], {}).get("plan_weights") or {}
+            w = lambda p: float(pw.get((p or "").lower(), 1))
+            if c["t"] > now:
+                if (a.get("plan") or "").lower() == str(c["plan"]).lower():
+                    continue
+                out.setdefault(a["id"], []).append((c["t"], w(a.get("plan")), w(c["plan"]), c["plan"]))
+            else:
+                out.setdefault(a["id"], []).append((c["t"], w(c.get("from") or a.get("plan")), w(c["plan"]), c["plan"]))
+    for v in out.values():
+        v.sort()
+    return out
+
+
+def _wat(W, steps):
+    """Weight of an account at a time, from its weight now and its plan changes."""
+    def f(i, t):
+        st = steps.get(i)
+        if not st:
+            return W[i]
+        w = st[0][1]
+        for t1, _, after, _ in st:
+            if t >= t1:
+                w = after
+        return w
+    return f
+
+
+def _hourly(hist, ids, W, wat=None):
     """Pool use per hour ago (plan units), keyed by full hours before now, and the time of the first sample.
-    Use of one account is the change of its weekly %; after a reset, the % that it shows."""
+    Use of one account is the change of its weekly %; after a reset, the % that it shows. wat(id, time) gives the
+    weight at a time when an account changed plans."""
     by = {}
     for t, _, i, u, r in hist:
         if i in ids and u is not None and r:
@@ -102,7 +142,7 @@ def _hourly(hist, ids, W):
             # A new reset time or a large drop is a reset: the use after it is the % shown.
             d = ub - ua if abs(rb - ra) < 3600 and ub >= ua - 10 else ub
             if d:
-                acct[(i, tb)] = acct.get((i, tb), 0.0) + W[i] * d / 100
+                acct[(i, tb)] = acct.get((i, tb), 0.0) + (wat(i, tb) if wat else W[i]) * d / 100
     return acct, first
 
 
@@ -116,10 +156,10 @@ def _bucket(acct, now):
     return hourly
 
 
-def demand(hist, ids, W, now):
+def demand(hist, ids, W, now, wat=None):
     """Pool use per hour (plan units) to project: a weighted average of the hourly use in the history, newest
     hours first (HALF_LIFE). None if the history covers less than 12 hours."""
-    acct, first = _hourly(hist, ids, W)
+    acct, first = _hourly(hist, ids, W, wat)
     if first is None or now - first < 12 * 3600:
         return None
     hourly = _bucket(acct, now)
@@ -132,9 +172,9 @@ def demand(hist, ids, W, now):
     return max(0.0, num / den)
 
 
-def recent(hist, ids, W, now, span=RECENT):
+def recent(hist, ids, W, now, span=RECENT, wat=None):
     """Pool use per hour (plan units) over the last span seconds. None if the history is shorter than span."""
-    acct, first = _hourly(hist, ids, W)
+    acct, first = _hourly(hist, ids, W, wat)
     if first is None or now - first < span:
         return None
     per = {}
@@ -144,33 +184,53 @@ def recent(hist, ids, W, now, span=RECENT):
     return sum(max(0.0, d) for d in per.values()) * 3600 / span
 
 
-def _steady(acc, W, usable, now, rate, hours=168):
+def _due(e, nxt, cw, chg):
+    """When the quota of an account stops being usable: its reset, or an earlier downgrade (the part of the quota
+    above the new plan is lost then)."""
+    return min([nxt[e]] + [t for t, i, after in chg if i == e and after < cw[e]])
+
+
+def _apply_changes(chg, t, left, cw):
+    """Apply the plan changes up to time t: the account keeps the same fraction of its quota, at the new size.
+    Returns the applied changes as (time, id, units lost) and the changes still to come."""
+    done = [(t1, i, left[i] * (1 - after / cw[i])) for t1, i, after in chg if t1 <= t]
+    for t1, i, after in chg:
+        if t1 <= t:
+            left[i] *= after / cw[i]
+            cw[i] = after
+    return done, [c for c in chg if c[0] > t]
+
+
+def _steady(acc, W, usable, now, rate, hours=168, chg=()):
     """Drain the pool at a constant rate (plan units per hour), reset-first, for hours.
-    Returns (ran_dry, unused units lost at resets)."""
+    Returns (ran_dry, unused units lost at resets and downgrades). chg: future plan changes (time, id, new weight)."""
     left = {a["id"]: W[a["id"]] * (100 - min(100, a["weekly_used"])) / 100 for a in acc}
     nxt = {a["id"]: a["weekly_reset"] for a in acc}
+    cw, chg = dict(W), sorted(chg)
     h0 = int(now // 3600) * 3600
     prev, lost, dry = now, 0.0, False
     for i in range(1, hours + 1):
         t = h0 + 3600 * i
         need = rate * (t - prev) / 3600
-        for e in sorted(usable, key=lambda e: nxt[e]):
+        for e in sorted(usable, key=lambda e: _due(e, nxt, cw, chg)):
             take = min(left[e], need)
             left[e] -= take
             need -= take
         if need > 1e-6:
             dry = True
+        done, chg = _apply_changes(chg, t, left, cw)
+        lost += sum(x[2] for x in done if x[1] in usable)
         for e in left:
             while nxt[e] <= t:
                 if e in usable:
                     lost += left[e]
-                left[e] = W[e]
+                left[e] = cw[e]
                 nxt[e] += WEEK
         prev = t
     return dry, lost
 
 
-def pace(acc, W, usable, now, tot):
+def pace(acc, W, usable, now, tot, chg=()):
     """Steady rates, in % of the pool per day: "max" is the highest rate that does not run the pool dry in the
     next 7 days; "min" is the lowest rate that leaves no more than 1% of the pool unused at the resets."""
     if not usable:
@@ -179,12 +239,12 @@ def pace(acc, W, usable, now, tot):
     lo, hi = 0.0, top
     for _ in range(40):
         m = (lo + hi) / 2
-        lo, hi = (lo, m) if _steady(acc, W, usable, now, m)[0] else (m, hi)
+        lo, hi = (lo, m) if _steady(acc, W, usable, now, m, chg=chg)[0] else (m, hi)
     mx = lo
     lo, hi = 0.0, top
     for _ in range(40):
         m = (lo + hi) / 2
-        lo, hi = (lo, m) if _steady(acc, W, usable, now, m)[1] <= 0.01 * tot else (m, hi)
+        lo, hi = (lo, m) if _steady(acc, W, usable, now, m, chg=chg)[1] <= 0.01 * tot else (m, hi)
     mn = hi
     day = lambda r: round(100 * r * 24 / tot, 1)
     return {"max": day(mx), "min": day(mn)}
@@ -229,12 +289,15 @@ def interp(pts, t):
     return pts[-1][1]
 
 
-def pools(accounts, providers, now, hist=()):
+def pools(accounts, providers, now, hist=(), changes=()):
     """One pool per provider. Values are % of the whole pool left. Each account is a band sized by its plan weight.
     Projection: the pool drains at its projected demand (see demand), from the account with the closest reset
     first, as a router that burns the soonest-resetting quota first. A signed-out account or one without quota data
     is not drained. A reset puts back that account's share. Sets each account's run-out time ("eta") from the same
-    projection."""
+    projection.
+    changes: [[plan_changes]] from the config. Each point uses the plan weights at its time, so 100% is the size of
+    the pool at that time. A downgrade keeps the account's fraction left at the new, smaller size; an account with a
+    downgrade before its reset is drained first, because the quota above the new plan is lost at the downgrade."""
     out = {}
     for prov, meta in providers.items():
         acc = [a for a in accounts if a["provider"] == prov and a.get("weekly_used") is not None and a.get("weekly_reset")]
@@ -243,6 +306,10 @@ def pools(accounts, providers, now, hist=()):
         pw = meta.get("plan_weights") or {}
         W = {a["id"]: float(pw.get((a.get("plan") or "").lower(), 1)) for a in acc}
         tot = sum(W.values())
+        steps = plan_steps(changes, acc, {prov: meta}, now)
+        wat = _wat(W, steps)
+        tat = lambda t: sum(wat(e, t) for e in W)
+        chg = sorted((t1, e, after) for e, st in steps.items() for t1, _, after, _ in st if t1 > now)
         h0 = int(now // 3600) * 3600
         # The past uses a 10-minute grid up to now, so a fast drain or a manual reset inside one hour shows on the graph.
         s0 = int(now // PAST_STEP) * PAST_STEP
@@ -250,10 +317,11 @@ def pools(accounts, providers, now, hist=()):
         ni = len(times) - 1
         bands = {a["id"]: [] for a in acc}
         for t in times:
+            tt = tat(t)
             for a in acc:
                 u = interp(a.get("past"), t)
-                bands[a["id"]].append(None if u is None else round(W[a["id"]] * (100 - min(100, u)) / tot, 2))
-        dem = demand(hist, set(W), W, now)
+                bands[a["id"]].append(None if u is None else round(wat(a["id"], t) * (100 - min(100, u)) / tt, 2))
+        dem = demand(hist, set(W), W, now, wat)
         if dem is None:  # little history: this week's average
             dem = 0.0
             for a in acc:
@@ -264,11 +332,16 @@ def pools(accounts, providers, now, hist=()):
         byid = {a["id"]: a for a in acc}
         left = {a["id"]: W[a["id"]] * (100 - min(100, a["weekly_used"])) / 100 for a in acc}
         nxt = {a["id"]: a["weekly_reset"] for a in acc}
-        resets, prev = [], now
+        for e, st in steps.items():
+            fut = [x for x in st if x[0] > now]
+            if fut:
+                byid[e]["plan_change"] = {"at": int(fut[0][0]), "plan": fut[0][3], "before_reset": fut[0][0] < byid[e]["weekly_reset"]}
+        cw, pend = dict(W), list(chg)
+        resets, changed, prev = [], [], now
         for i in range(1, 169):
             t = h0 + 3600 * i
             need = dem * (t - prev) / 3600
-            for e in sorted(usable, key=lambda e: nxt[e]):
+            for e in sorted(usable, key=lambda e: _due(e, nxt, cw, pend)):
                 take = min(left[e], need)
                 left[e] -= take
                 need -= take
@@ -276,14 +349,17 @@ def pools(accounts, providers, now, hist=()):
                     # Ran out in this hour: interpolate inside the hour.
                     byid[e]["eta"] = int(t - need / dem * 3600) if dem else t
                     byid[e]["runs_out_before_reset"] = True
+            done, pend = _apply_changes(pend, t, left, cw)
+            changed += [[int(t1), e, round(100 * lost / tat(t1), 1)] for t1, e, lost in done]
             for e in left:
                 while nxt[e] <= t:
-                    resets.append([int(nxt[e]), e, round(100 * W[e] / tot, 1)])
-                    left[e] = W[e]
+                    resets.append([int(nxt[e]), e, round(100 * cw[e] / tat(nxt[e]), 1)])
+                    left[e] = cw[e]
                     nxt[e] += WEEK
             times.append(t)
+            tt = tat(t)
             for e in left:
-                bands[e].append(round(100 * left[e] / tot, 2))
+                bands[e].append(round(100 * left[e] / tt, 2))
             prev = t
         total = [None if any(bands[e][k] is None for e in bands) else round(sum(bands[e][k] for e in bands), 2) for k in range(len(times))]
         dry, start = [], None
@@ -295,11 +371,14 @@ def pools(accounts, providers, now, hist=()):
                 start = None
         if start:
             dry.append([start, None])
-        rec = recent(hist, set(W), W, now)
+        rec = recent(hist, set(W), W, now, wat=wat)
         out[prov] = {"times": times, "now_idx": ni, "bands": bands, "total": total, "weights": W, "units": tot,
                      "demand_pct_day": round(100 * dem * 24 / tot, 1),
                      "recent_pct_day": None if rec is None else round(100 * rec * 24 / tot, 1),
-                     "pace": pace(acc, W, usable, now, tot), "resets": resets, "dry": dry, "left_now": total[ni]}
+                     "pace": pace(acc, W, usable, now, tot, chg), "resets": resets, "dry": dry, "left_now": total[ni],
+                     # Plan changes: [time, id, weight before, weight after, plan], so the page can size each band at a time.
+                     "plan_steps": [[int(t1), e, b, a, p] for e, st in steps.items() for t1, b, a, p in st],
+                     "downgrades": changed}
     return out
 
 
@@ -321,6 +400,17 @@ def issues(accounts, providers, source_issues, now, add, pools=None):
         for r in a.get("resets") or []:
             if r.get("expires") and 0 < r["expires"] - now < 3 * 86400:
                 add("info", "account", "%s: a reset expires %s" % (name, rel(r["expires"] - now)))
+        pc = a.get("plan_change")
+        if pc:
+            plan = pc["plan"].replace("_", " ")
+            if pc["before_reset"]:
+                # The last week before a downgrade: what is not used by then is lost.
+                left = 100 - min(100, a.get("weekly_used") or 0)
+                lvl = "warn" if left >= 20 and pc["at"] - now < 3 * 86400 else "info"
+                add(lvl, "account", "%s moves to %s %s, before its weekly reset. Use its %d%% left first; the part above %s is lost then"
+                    % (name, plan, rel(pc["at"] - now), left, plan))
+            elif pc["at"] - now < 14 * 86400:
+                add("info", "account", "%s moves to %s %s" % (name, plan, rel(pc["at"] - now)))
     for prov, P in (pools or {}).items():
         if P.get("dry"):
             start, end = P["dry"][0]

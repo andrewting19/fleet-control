@@ -98,7 +98,8 @@ class App:
                     found.append({"level": level, "area": area, "text": text, "who": who, "fix": fix})
 
                 prov_all = {k: self.cfg["providers"][k] for k in self.cfg["providers"]}
-                pl = accounts.pools(av, prov_all, now, st.acct_hist)  # also sets each account's run-out time
+                # also sets each account's run-out time and next plan change
+                pl = accounts.pools(av, prov_all, now, st.acct_hist, self.cfg["plan_changes"])
                 hosts.issues(hv, add)
                 accounts.issues(av, self.cfg["providers"], st.source_issues, now, add, pl)
                 for k, e in st.errors.items():
