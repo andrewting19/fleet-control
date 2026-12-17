@@ -106,9 +106,9 @@ class AccountsTest(unittest.TestCase):
         prov = {"anthropic": {"plan_weights": {"pro": 1, "max_20x": 10}}}
         # "big" downgrades to pro in 2 days, before its reset in 6 days; "small" resets in 3 days.
         big = {"provider": "anthropic", "id": "big", "label": "big@x", "plan": "max_20x", "weekly_used": 10, "weekly_reset": now + 6 * 86400,
-               "past": [[now - 86400, 0], [now, 10]]}
+               "past": [[now - 2 * 86400, 0], [now - 86400, 0], [now, 10]]}
         small = {"provider": "anthropic", "id": "small", "plan": "pro", "weekly_used": 0, "weekly_reset": now + 3 * 86400,
-                 "past": [[now - 86400, 0], [now, 0]]}
+                 "past": [[now - 2 * 86400, 0], [now - 86400, 0], [now, 0]]}
         # "was" moved from max_20x to pro 1 day ago: before that, its band uses the max_20x size.
         was = {"provider": "anthropic", "id": "was", "plan": "pro", "weekly_used": 0, "weekly_reset": now + 4 * 86400,
                "past": [[now - 2 * 86400, 50], [now, 0]]}
@@ -131,6 +131,22 @@ class AccountsTest(unittest.TestCase):
         # In the past, "was" had the max_20x size: 50% left of 10 units in a pool of 21 units.
         k0 = at(now - 2 * 86400)
         self.assertAlmostEqual(p["bands"]["was"][k0], 100 * 10 * 0.5 / 21, places=0)
+
+    def test_new_account_does_not_hide_the_pool_history(self):
+        # "new" was added 1 day ago. Before that the pool is "old" alone, so the pooled line is still drawn there.
+        now = 1_800_000_000
+        prov = {"google": {}}
+        old = {"provider": "google", "id": "old", "plan": "ultra", "weekly_used": 40, "weekly_reset": now + 86400,
+               "past": [[now - 6 * 86400, 0], [now - 3 * 86400, 20], [now, 40]]}
+        new = {"provider": "google", "id": "new", "plan": "ultra", "weekly_used": 0, "weekly_reset": now + 6 * 86400,
+               "past": [[now - 86400, 0], [now, 0]]}
+        p = accounts.pools([old, new], prov, now)["google"]
+        T = p["times"]
+        at = lambda t: min(range(len(T)), key=lambda k: abs(T[k] - t))
+        k = at(now - 3 * 86400)
+        self.assertIsNone(p["bands"]["new"][k])
+        self.assertAlmostEqual(p["total"][k], 80, places=0)  # old alone: 80% left
+        self.assertAlmostEqual(p["total"][p["now_idx"]], 80, places=0)  # (60 + 100) / 2
 
 
 class ProjectionTest(unittest.TestCase):

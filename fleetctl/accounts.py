@@ -316,11 +316,13 @@ def pools(accounts, providers, now, hist=(), changes=()):
         times = [t for t in (s0 - PAST_STEP * i for i in range(WEEK // PAST_STEP, -1, -1)) if t < now] + [int(now)]
         ni = len(times) - 1
         bands = {a["id"]: [] for a in acc}
+        # An account joins the pool at its first data point (for example a plan bought today). Before that the pool is
+        # the accounts that have data, so a new account does not hide the history of the others.
         for t in times:
-            tt = tat(t)
-            for a in acc:
-                u = interp(a.get("past"), t)
-                bands[a["id"]].append(None if u is None else round(wat(a["id"], t) * (100 - min(100, u)) / tt, 2))
+            us = {a["id"]: interp(a.get("past"), t) for a in acc}
+            tt = sum(wat(e, t) for e, u in us.items() if u is not None)
+            for e, u in us.items():
+                bands[e].append(None if u is None else round(wat(e, t) * (100 - min(100, u)) / tt, 2))
         dem = demand(hist, set(W), W, now, wat)
         if dem is None:  # little history: this week's average
             dem = 0.0
@@ -361,7 +363,10 @@ def pools(accounts, providers, now, hist=(), changes=()):
             for e in left:
                 bands[e].append(round(100 * left[e] / tt, 2))
             prev = t
-        total = [None if any(bands[e][k] is None for e in bands) else round(sum(bands[e][k] for e in bands), 2) for k in range(len(times))]
+        total = []
+        for k in range(len(times)):
+            vs = [bands[e][k] for e in bands if bands[e][k] is not None]
+            total.append(round(sum(vs), 2) if vs else None)
         dry, start = [], None
         for k in range(ni, len(times)):
             if total[k] is not None and total[k] < 0.5:

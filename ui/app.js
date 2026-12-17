@@ -126,7 +126,8 @@ function renderPool(s, prov) {
     // Plan weight of an account at a time (plan changes resize its band), and the pool size then.
     const steps = (P.plan_steps || []).slice().sort((x, y) => x[0] - y[0]);
     const wAt = (e, t) => { const st = steps.filter((s) => s[1] === e); let w = st.length ? st[0][2] : P.weights[e]; for (const s of st) if (t >= s[0]) w = s[3]; return w; };
-    const uAt = (t) => ids.reduce((a, e) => a + wAt(e, t), 0);
+    // Pool size at index k: only the accounts that have data then (an account joins at its first data point).
+    const uAt = (k) => ids.reduce((a, e) => a + (P.bands[e][k] != null ? wAt(e, T[k]) : 0), 0);
     let g = '<rect x="' + X(now) + '" y="' + TP + '" width="' + (X(t1) - X(now)) + '" height="' + (H - TP - B) + '" fill="rgba(255,255,255,.025)"/>';
     for (const v of [0, 50, 100]) g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" stroke="#26282d"/><text x="' + (L - 6) + '" y="' + (Y(v) + 4) + '" fill="#5c6068" font-size="12" text-anchor="end">' + v + "%</text>";
     for (let d = new Date(new Date(t0 * 1000).setHours(24, 0, 0, 0)); d.getTime() / 1000 < t1; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
@@ -134,8 +135,8 @@ function renderPool(s, prov) {
       g += '<line x1="' + x + '" x2="' + x + '" y1="' + (H - B) + '" y2="' + (H - B + 3) + '" stroke="#3a3d44"/><text x="' + (x + 2) + '" y="' + (H - 6) + '" fill="#5c6068" font-size="12">' + d.toLocaleDateString(undefined, { weekday: "narrow" }) + d.getDate() + "</text>";
     }
     for (const d of P.dry) g += '<rect x="' + X(d[0]) + '" y="' + (H - B - 3) + '" width="' + Math.max(1, X(d[1] || t1) - X(d[0])) + '" height="3" fill="var(--warn)" opacity=".8"/>';
-    // stacked bands; break where any account has no data
-    const ok = T.map((_, k) => ids.every((e) => P.bands[e][k] != null));
+    // stacked bands; an account with no data yet at a time is not in the pool then; break where no account has data
+    const ok = T.map((_, k) => ids.some((e) => P.bands[e][k] != null));
     const ranges = [];
     for (let k = 0; k < n; k++) if (ok[k]) { if (ranges.length && ranges[ranges.length - 1][1] === k - 1) ranges[ranges.length - 1][1] = k; else ranges.push([k, k]); }
     const parts = [];
@@ -146,10 +147,10 @@ function renderPool(s, prov) {
       for (const e of ids) {
         const c = accts.find((x) => x.id === e)._c;
         let up = "", lo = "";
-        for (let k = a; k <= b; k++) { const v = P.bands[e][k]; up += (k === a ? "M" : "L") + X(T[k]).toFixed(1) + " " + Y(base[k - a] + v).toFixed(1); }
+        for (let k = a; k <= b; k++) { const v = P.bands[e][k] ?? 0; up += (k === a ? "M" : "L") + X(T[k]).toFixed(1) + " " + Y(base[k - a] + v).toFixed(1); }
         for (let k = b; k >= a; k--) lo += "L" + X(T[k]).toFixed(1) + " " + Y(base[k - a]).toFixed(1);
         g += '<path d="' + up + lo + 'Z" fill="' + c + '" opacity="' + (past ? 0.55 : 0.22) + '"/>';
-        for (let k = a; k <= b; k++) base[k - a] += P.bands[e][k];
+        for (let k = a; k <= b; k++) base[k - a] += P.bands[e][k] ?? 0;
       }
       const top = base.map((v, i) => (i ? "L" : "M") + X(T[a + i]).toFixed(1) + " " + Y(v).toFixed(1)).join("");
       g += '<path d="' + top + '" fill="none" stroke="#e4e5e7" stroke-width="1.4"' + (past ? "" : ' stroke-dasharray="4 4"') + "/>";
@@ -176,8 +177,8 @@ function renderPool(s, prov) {
       let k = 0; for (let j = 0; j < n; j++) if (Math.abs(T[j] - t) < Math.abs(T[k] - t)) k = j;
       hv.setAttribute("x1", x); hv.setAttribute("x2", x); hv.setAttribute("visibility", "visible");
       if (!ok[k]) return showTip(e, '<div class="mut">' + when(t) + "</div>No data yet");
-      const tot = ids.reduce((a, em) => a + P.bands[em][k], 0);
-      const rows = ids.slice().reverse().map((em) => { const a = accts.find((x) => x.id === em), own = (P.bands[em][k] * uAt(T[k])) / wAt(em, T[k]);
+      const tot = ids.reduce((a, em) => a + (P.bands[em][k] ?? 0), 0);
+      const rows = ids.slice().reverse().filter((em) => P.bands[em][k] != null).map((em) => { const a = accts.find((x) => x.id === em), own = (P.bands[em][k] * uAt(k)) / wAt(em, T[k]);
         return '<div class="r"><span><span class="sw" style="background:' + a._c + '"></span>' + esc(short(a.label)) + '</span><span class="mut">' + Math.round(own) + "% of its limit</span></div>"; }).join("");
       showTip(e, '<div class="mut">' + when(T[k]) + (T[k] > now ? " · projected" : "") + '</div><div class="r"><span>Pool left</span><b>' + Math.round(tot) + "%</b></div>" + rows);
     };
