@@ -293,6 +293,8 @@ class UsageWindowTest(unittest.TestCase):
         self.assertEqual(out["threads"]["24h"][0]["tok"], 200)
         self.assertEqual(out["hours"][-1], now // 3600 * 3600)
         self.assertEqual(list(out["series"]["p"].values())[0]["tok"][-2], 100)
+        # The model chart has the same hours, by model; both buckets fall in the same clock hours as the project series.
+        self.assertEqual(out["model_series"]["gpt-6.1-sol"]["tok"], list(out["series"]["p"].values())[0]["tok"])
         # One chart bar (a clock hour) as its own time span: only the use 2 hours ago is in it.
         hour = now // 3600 * 3600
         bar = usage.view(store, Models({}), lambda cwd: ("p", None), {}, now, [("r", hour - 7200, hour - 3600)])

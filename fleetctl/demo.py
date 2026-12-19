@@ -26,7 +26,8 @@ TITLES = ["Fix flaky checkout test", "Migrate auth to OAuth 2.1", "Speed up sear
           "Eval harness for ranker", "Dark mode for dashboard", "Terraform: move to new region", "Write API reference",
           "Debug memory leak in worker", "Billing: proration edge cases", "iOS push notifications", "Refactor data loaders",
           "Upgrade to React 20", "Rate limiter for public API", "Nightly backup job", "Investigate p99 latency"]
-MODELS = {"openai": ["gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"], "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"]}
+MODELS = {"openai": ["gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"], "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"],
+          "google": ["gemini-4-neon", "gemini-4-neon", "gemini-helium", "gemini-4-carbon"]}
 ACCOUNTS = [  # provider, label, plan, reset in hours, used now, rate %/h
     ("openai", "work@example.com", "pro", 30, 74, 1.4), ("openai", "personal@example.com", "plus", 100, 38, 0.6),
     ("anthropic", "work@example.com", "max_20x", 52, 55, 0.9), ("anthropic", "team@example.com", "max_5x", 8, 93, 1.8),
@@ -59,7 +60,7 @@ def fill(app):
         proj = list(PROJECTS)[i % len(PROJECTS)]
         subs = PROJECTS[proj]
         host = ["laptop", "gpu-box", "build-server"][i % 3]
-        prov = "openai" if (i * 7) % 3 == 0 else "anthropic"
+        prov = ("openai", "anthropic", "anthropic", "google")[(i * 7) % 4]
         weight = 3.0 / (1 + i * 0.35)
         bk = {}
         start = now - rnd.uniform(2, 160) * 3600
@@ -69,7 +70,8 @@ def fill(app):
             m = rnd.choice(MODELS[prov])
             base = weight * rnd.uniform(0.2, 1.0) * 2e6
             bk[str(t)] = {m: [int(base * 0.08), int(base * 0.86), int(base * 0.03), int(base * 0.03), rnd.randint(20, 200)]}
-        sessions[host].append({"src": "codex" if prov == "openai" else "claude", "sid": "demo-%d" % i, "title": title, "orig": "Codex",
+        sessions[host].append({"src": {"openai": "codex", "anthropic": "claude", "google": "agy"}[prov], "sid": "demo-%d" % i, "title": title,
+                               "orig": "Antigravity" if prov == "google" else "Codex",
                                "cwd": "/home/dev/src/%s%s" % (proj, ("/" + subs[i % len(subs)]) if subs else ""),
                                "last": now - rnd.uniform(0, 3) * 3600, "bk": bk})
     st.scans = {h: {"ts": now, "sessions": s} for h, s in sessions.items()}

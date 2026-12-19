@@ -31,7 +31,7 @@ def view(store, models, projects, titles, now, windows=None):
     # count back from now: the probe keeps 5-minute buckets for the last 26 hours, so "1h" is the last 60 minutes.
     hour_now = int(now // 3600) * 3600
     hours = [hour_now - 3600 * i for i in range(167, -1, -1)]
-    series, by_host, by_model, proj_models, threads, proj_win = {}, {}, {}, {}, {}, {}
+    series, by_host, by_model, proj_models, threads, proj_win, model_series = {}, {}, {}, {}, {}, {}, {}
     index = {s["sid"]: (host, s) for host, sc in store.scans.items() for s in sc.get("sessions", [])}
     for host, sc in store.scans.items():
         for s in sc.get("sessions", []):
@@ -47,6 +47,9 @@ def view(store, models, projects, titles, now, windows=None):
                             ps = tgt.setdefault(prov, {"cost": [0.0] * 168, "tok": [0] * 168})
                             ps["cost"][i] += c
                             ps["tok"][i] += tok
+                        ms = model_series.setdefault(nm, {"prov": prov, "cost": [0.0] * 168, "tok": [0] * 168})
+                        ms["cost"][i] += c
+                        ms["tok"][i] += tok
                     for wn, lo, hi in windows:
                         if not lo <= h < hi:
                             continue
@@ -78,7 +81,8 @@ def view(store, models, projects, titles, now, windows=None):
                 d = subs.setdefault(wn, {}).setdefault(t["project"], {})
                 d[t["sub"] or "-"] = d.get(t["sub"] or "-", 0) + t["w"][wn]["cost"]
     active = {host: sum(1 for s in sc.get("sessions", []) if s.get("last") and now - s["last"] < 900) for host, sc in store.scans.items()}
-    return {"hours": hours, "series": series, "by_host": by_host, "threads": tlist, "models": by_model, "proj_models": proj_models,
+    return {"hours": hours, "series": series, "by_host": by_host, "model_series": model_series, "threads": tlist,
+            "models": by_model, "proj_models": proj_models,
             "subs": subs, "proj_win": proj_win, "active_sessions": active,
             "scanned": {h: sc.get("ts") for h, sc in store.scans.items()}}
 
