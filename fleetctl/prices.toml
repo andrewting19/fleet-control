@@ -27,6 +27,11 @@
 "claude-fable-5-2" = [8, 40, 0.2, 10, 16]
 "claude-fable-5-1" = [10, 50, 0.25, 12.5, 20]
 "claude-fable-5" = [10, 50, 1, 12.5, 20]
+# Gemini has implicit caching only: no cache-write fee, so a cache write costs the input price.
+"gemini-4-carbon" = [4, 20, 0.2, 4]
+"gemini-4-neon" = [3, 15, 0.15, 3]
+"gemini-4-hydrogen" = [1.5, 7.5, 0.075, 1.5]
+"gemini-helium" = [1.5, 7.5, 0.075, 1.5]
 "gemini-3-pro" = [2, 12, 0.2, 2.5]
 "grok-5" = [3, 15, 0.75, 3]
 
@@ -45,5 +50,9 @@ luna = "gpt-6-luna"
 terra = "gpt-6.1-terra"
 astra = "gpt-6.3-astra"
 gpt = "gpt-6.1-sol"
-gemini = "gemini-3-pro"
+helium = "gemini-helium"
+hydrogen = "gemini-4-hydrogen"
+carbon = "gemini-4-carbon"
+neon = "gemini-4-neon"
+gemini = "gemini-4-neon"
 grok = "grok-5"
