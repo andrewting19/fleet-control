@@ -359,24 +359,44 @@ function renderBurn(s) {
     return PIC(pr) + esc(pname(pr)) + " " + '<span style="color:var(--text)">' + fmt$(d) + "</span> in 24h" + (r ? ' <span class="' + (r > 1.5 ? "c-warn" : "") + '">(' + r.toFixed(1) + "× avg)</span>" : "");
   }).filter(Boolean).join(" &nbsp;·&nbsp; ");
 }
-function renderChart(s) {
-  const u = s.usage, n = u.hours.length, hb = Math.max(24, WIN[UI.win]), from = n - hb;
-  const bucket = hb > 48 ? 3 : 1, nb = Math.ceil(hb / bucket), k = UI.metric;
+// Both charts (projects and models) share the window, the bar grid and the selected bar.
+function chartGrid(u) {
+  const n = u.hours.length, hb = Math.max(24, WIN[UI.win]), from = n - hb, bucket = hb > 48 ? 3 : 1, nb = Math.ceil(hb / bucket);
   // The selected bar is kept as its start time, so it stays selected when the grid moves to a new hour.
   let sel = -1;
   if (selBar && selBar.bucket === bucket) for (let b = 0; b < nb; b++) { const t0 = u.hours[from + b * bucket]; if (selBar.t === t0) sel = b; }
-  const top = projTotals(u, hb).slice(0, 8).map((r) => r.p);
-  const stacks = Array.from({ length: nb }, () => ({}));
+  return { n, hb, from, bucket, nb, sel };
+}
+function renderCharts(s) {
+  const u = s.usage, g = chartGrid(u), k = UI.metric;
+  // Projects: the top 8 of the shown span, the rest as "other".
+  const top = projTotals(u, g.hb).slice(0, 8).map((r) => r.p);
+  const ps = Array.from({ length: g.nb }, () => ({}));
   for (const [p, pv] of Object.entries(u.series)) {
     const key = top.includes(p) ? p : "other";
-    for (const pr of provs()) if (pv[pr]) for (let i = from; i < n; i++) { const b = Math.floor((i - from) / bucket); stacks[b][key] = (stacks[b][key] || 0) + pv[pr][k][i]; }
+    for (const pr of provs()) if (pv[pr]) for (let i = g.from; i < g.n; i++) { const b = Math.floor((i - g.from) / g.bucket); ps[b][key] = (ps[b][key] || 0) + pv[pr][k][i]; }
   }
-  const keys = [...top, "other"].filter((x) => stacks.some((st) => st[x]));
-  const col = (key) => (key === "other" ? OTHER : color(key));
+  stackChart($("#chart"), $("#legend"), u, g, ps, [...top, "other"].filter((x) => ps.some((st) => st[x])), (x) => (x === "other" ? OTHER : color(x)), esc);
+  // Models: the same, by model.
+  const ms = u.model_series || {}, mine = Object.entries(ms).filter(([, x]) => provs().includes(x.prov));
+  // The top 8 models, grouped by provider in the stack (each provider is one band of shades), largest first.
+  const po = Object.keys(PROV()), pi = (m) => { const i = po.indexOf(ms[m].prov); return i < 0 ? po.length : i; };
+  const mtop = mine.map(([m, x]) => [m, x[k].slice(g.from).reduce((a, b) => a + b, 0)]).filter((e) => e[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 8)
+    .sort((a, b) => pi(a[0]) - pi(b[0]) || b[1] - a[1]).map((e) => e[0]);
+  const mst = Array.from({ length: g.nb }, () => ({}));
+  for (const [m, x] of mine) {
+    const key = mtop.includes(m) ? m : "other";
+    for (let i = g.from; i < g.n; i++) if (x[k][i]) { const b = Math.floor((i - g.from) / g.bucket); mst[b][key] = (mst[b][key] || 0) + x[k][i]; }
+  }
+  stackChart($("#mchart"), $("#mlegend"), u, g, mst, [...mtop, "other"].filter((x) => mst.some((st) => st[x])), mcolor, (m) => (ms[m] ? PIC(ms[m].prov) : "") + esc(m));
+  renderBarDetail(u, g.sel >= 0 ? g.from + g.sel * g.bucket : -1, g.bucket);
+}
+function stackChart(el, leg, u, g, stacks, keys, col, label) {
+  const { from, bucket, nb, sel, hb } = g;
   const max = Math.max(1e-9, ...stacks.map((st) => Object.values(st).reduce((a, b) => a + b, 0)));
   const W = 1200, H = 170, pad = 40, bw = (W - pad) / nb;
   let svg = '<svg viewBox="0 0 ' + W + " " + (H + 20) + '">';
-  for (let g = 0; g <= 2; g++) { const y = H - (g / 2) * (H - 8); svg += '<line x1="' + pad + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#26282d"/><text x="' + (pad - 6) + '" y="' + (y + 4) + '" fill="#5c6068" font-size="10" text-anchor="end">' + fmtM((max * g) / 2) + "</text>"; }
+  for (let gl = 0; gl <= 2; gl++) { const y = H - (gl / 2) * (H - 8); svg += '<line x1="' + pad + '" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#26282d"/><text x="' + (pad - 6) + '" y="' + (y + 4) + '" fill="#5c6068" font-size="10" text-anchor="end">' + fmtM((max * gl) / 2) + "</text>"; }
   stacks.forEach((st, b) => {
     let y = H; const x = pad + b * bw, d = new Date(u.hours[from + b * bucket] * 1000);
     for (const key of keys) { const v = st[key] || 0; if (!v) continue; const hh = (v / max) * (H - 8); y -= hh; svg += '<rect x="' + (x + 0.5) + '" y="' + y + '" width="' + Math.max(1, bw - 1.5) + '" height="' + hh + '" fill="' + col(key) + '"/>'; }
@@ -385,36 +405,38 @@ function renderChart(s) {
     if ((bucket === 1 && d.getHours() % 6 === 0) || (bucket === 3 && d.getHours() < 3)) svg += '<text x="' + (x + bw / 2) + '" y="' + (H + 14) + '" fill="#5c6068" font-size="10" text-anchor="middle">' + (bucket === 3 || d.getHours() === 0 ? d.toLocaleDateString(undefined, { weekday: "short" }) : d.toLocaleTimeString(undefined, { hour: "numeric" })) + "</text>";
   });
   if (WIN[UI.win] < hb) { const x = pad + ((hb - WIN[UI.win]) / bucket) * bw; svg += '<rect x="' + pad + '" y="0" width="' + (x - pad) + '" height="' + H + '" fill="rgba(14,15,17,.6)"/>'; }
-  $("#chart").innerHTML = svg + "</svg>";
-  $("#legend").innerHTML = keys.map((k2) => '<span><span class="sq" style="background:' + col(k2) + '"></span>' + esc(k2) + "</span>").join("");
-  document.querySelectorAll("#chart .hov").forEach((r) => {
+  el.innerHTML = svg + "</svg>";
+  leg.innerHTML = keys.map((k2) => '<span><span class="sq" style="background:' + col(k2) + '"></span>' + label(k2) + "</span>").join("");
+  el.querySelectorAll(".hov").forEach((r) => {
     r.onmousemove = (e) => {
-      const b = +r.dataset.b, st = stacks[b];
-      const rows = keys.filter((x) => st[x]).sort((a, c) => st[c] - st[a]).map((x) => '<div class="r"><span><span class="sq" style="background:' + col(x) + '"></span>' + esc(x) + "</span><b>" + fmtM(st[x]) + "</b></div>").join("");
-      showTip(e, '<div class="mut">' + when(u.hours[from + b * bucket]) + "</div>" + (rows || '<span class="mut">no use</span>'));
+      const st = stacks[+r.dataset.b];
+      const rows = keys.filter((x) => st[x]).sort((a, c) => st[c] - st[a]).map((x) => '<div class="r"><span><span class="sq" style="background:' + col(x) + '"></span>' + label(x) + "</span><b>" + fmtM(st[x]) + "</b></div>").join("");
+      showTip(e, '<div class="mut">' + when(u.hours[from + +r.dataset.b * bucket]) + "</div>" + (rows || '<span class="mut">no use</span>'));
     };
     r.onmouseleave = hideTip;
     r.onclick = () => {
       const b = +r.dataset.b;
       selBar = b === sel ? null : { t: u.hours[from + b * bucket], bucket };
-      hideTip(); renderChart(STATE);
+      hideTip(); renderCharts(STATE);
     };
   });
-  renderBarDetail(u, sel >= 0 ? from + sel * bucket : -1, bucket);
 }
 
 let selBar = null, BAR = null, barReq = null;
-// A selected chart bar switches the Projects and Threads cards to that time span (from /api/usage).
+const renderLists = (s) => { renderProjects(s); renderThreads(s); renderModels(s); };
+// A selected chart bar switches the Projects, Threads and Models cards to that time span (from /api/usage).
 function renderBarDetail(u, i0, bucket) {
-  const el = $("#bardetail");
-  if (i0 < 0) { el.innerHTML = ""; if (BAR) { BAR = null; renderProjects(STATE); renderThreads(STATE); } return; }
+  const els = [[$("#bardetail"), "Projects and threads below:"], [$("#mbardetail"), "Models below:"]];
+  if (i0 < 0) { els.forEach(([el]) => (el.innerHTML = "")); if (BAR) { BAR = null; renderLists(STATE); } return; }
   const lo = u.hours[i0], hi = Math.min(lo + bucket * 3600, u.hours[u.hours.length - 1] + 3600), key = lo + "-" + hi;
   const end = hi > STATE.now ? "now" : new Date(hi * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const head = (x) => { el.innerHTML = '<div class="bd-head"><span class="mut">Projects and threads below:</span> <b>' + esc(when(lo)) + " – " + esc(end) + "</b> " + x + '<button class="bd-x" data-tip="Back to the ' + esc(UI.win) + ' window">×</button></div>';
-    el.querySelector(".bd-x").onclick = () => { selBar = null; renderChart(STATE); }; };
+  const head = (x) => els.forEach(([el, t]) => {
+    el.innerHTML = '<div class="bd-head"><span class="mut">' + t + "</span> <b>" + esc(when(lo)) + " – " + esc(end) + "</b> " + x + '<button class="bd-x" data-tip="Back to the ' + esc(UI.win) + ' window">×</button></div>';
+    el.querySelector(".bd-x").onclick = () => { selBar = null; renderCharts(STATE); };
+  });
   const show = () => {
     let sum = 0; for (const pv of Object.values(BAR.proj_win)) for (const [pr, x] of Object.entries(pv)) if (provs().includes(pr)) sum += x[UI.metric];
-    head('<span class="mut">' + fmtM(sum) + "</span>"); renderProjects(STATE); renderThreads(STATE);
+    head('<span class="mut">' + fmtM(sum) + "</span>"); renderLists(STATE);
   };
   // Reuse the loaded span; load it again only if it is the current hour and older than one refresh.
   if (BAR && BAR.key === key && (hi < STATE.now - 300 || Date.now() - BAR.at < 14000)) return show();
@@ -428,15 +450,65 @@ function renderBarDetail(u, i0, bucket) {
   }).catch(() => { barReq = null; head('<span class="mut">not available here</span>'); });
 }
 
+// ---------------------------------------------------------------- models
+// A model gets a shade of its provider's color. The provider's most used model this week gets the full color.
+const SHADES = [0, 0.42, -0.32, 0.66, -0.5, 0.8];
+let MRANK = {};
+function mix(hex, t) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return hex || OTHER;
+  const n = parseInt(hex.slice(1), 16);
+  return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((x) => Math.round(t > 0 ? x + (255 - x) * t : x * (1 + t)).toString(16).padStart(2, "0")).join("");
+}
+function mcolor(m) {
+  const r = MRANK[m], base = r && (PROV()[r.prov] || {}).color;
+  return base ? mix(base, SHADES[r.i % SHADES.length]) : OTHER;
+}
+function rankModels(u) {
+  MRANK = {}; const n = {};
+  Object.entries(u.model_series || {}).map(([m, x]) => [m, x.prov, x.cost.reduce((a, b) => a + b, 0)]).sort((a, b) => b[2] - a[2])
+    .forEach(([m, p]) => { n[p] = n[p] || 0; MRANK[m] = { prov: p, i: n[p]++ }; });
+}
+const bval = (b) => (UI.metric === "cost" ? b[1] : b[2]);
+function renderModels(s) {
+  const u = s.usage, B = BAR;
+  const pm = (B ? B.proj_models : (u.proj_models || {})[UI.win]) || {}, threads = (B ? B.threads : u.threads[UI.win]) || [];
+  const agg = {};
+  for (const [p, mv] of Object.entries(pm)) for (const [m, b] of Object.entries(mv)) {
+    if (!provs().includes(b[0])) continue;
+    const a = agg[m] || (agg[m] = { m, prov: b[0], v: [b[0], 0, 0, 0, 0, 0, 0, 0], projs: {} });
+    for (let i = 1; i < 8; i++) a.v[i] += b[i];
+    a.projs[p] = b;
+  }
+  const rows = Object.values(agg).filter((a) => bval(a.v) > 0).sort((a, b) => bval(b.v) - bval(a.v)), all = rows.reduce((t, a) => t + bval(a.v), 0) || 1;
+  // The left card lists the models; the right card shows the selected model (the top one until you click one) by project.
+  const cur = rows.find((a) => a.m === UI.model) || rows[0];
+  $("#models").innerHTML = rows.length ? "<table>" + rows.slice(0, 12).map((a) => {
+    const t = bval(a.v) || 1, ps = Object.entries(a.projs).filter((e) => bval(e[1]) > 0).sort((x, y) => bval(y[1]) - bval(x[1]));
+    const split = '<div class="split">' + ps.map(([p, b]) => '<i data-tip="' + esc(p + "\n" + fmtM(bval(b)) + ", " + Math.round((100 * bval(b)) / t) + "% of " + a.m) + '" style="width:' + (100 * bval(b)) / t + "%;background:" + color(p) + '"></i>').join("") + "</div>";
+    return '<tr class="pick' + (a === cur ? " sel" : "") + '" data-m="' + esc(a.m) + '"><td><span class="sq" style="background:' + mcolor(a.m) + '"></span>' + PIC(a.prov) + esc(a.m) + split +
+      "</td><td class=n>" + fmtM(bval(a.v)) + '</td><td class="n mut">' + Math.round((100 * bval(a.v)) / all) + "%</td></tr>";
+  }).join("") + "</table>" : '<div class="mut">No use in this window.</div>';
+  if (!cur) { $("#mdh").innerHTML = "By project"; $("#mdetail").innerHTML = ""; return; }
+  const th = threads.map((z) => [z, (z.by_model || {})[cur.m]]).filter((e) => e[1] && bval(e[1]) > 0).sort((x, y) => bval(y[1]) - bval(x[1])).slice(0, 6);
+  $("#mdh").innerHTML = PIC(cur.prov) + "<b>" + esc(cur.m) + "</b><span>by project · " + fmtM(bval(cur.v)) + "</span>";
+  $("#mdetail").innerHTML = bucketTable(cur.projs, "Project", (p) => '<span class="sq" style="background:' + color(p) + '"></span>' + esc(p)) +
+    (th.length ? '<div class="mut small" style="margin:14px 0 4px">Top threads</div><table class="mt">' + th.map(([z, b]) => '<tr><td><div class="title" data-tip="' + esc(z.title) + '">' + esc(z.title) + '</div><div class="dim small">' + esc(z.project) + (z.sub ? " / " + esc(z.sub) : "") + " · " + esc(z.client) + " · " + esc(z.host) + "</div></td><td class=n>" + fmtM(bval(b)) + "</td></tr>").join("") + "</table>" : "");
+}
+document.addEventListener("click", (e) => {
+  const tr = e.target.closest("tr.pick"); if (!tr) return;
+  UI.model = tr.dataset.m; localStorage.setItem("fc-ui", JSON.stringify(UI)); renderModels(STATE);
+});
 
 const openRows = new Set();
-function modelTable(by, k) {
-  const arr = Object.entries(by || {}).sort((a, b) => b[1][1] - a[1][1]);
-  const all = arr.reduce((t, x) => t + (k === "cost" ? x[1][1] : x[1][2]), 0) || 1;
-  return '<table class="mt"><tr><th>Model</th><th class=n>$ weight</th><th class=n>Tokens</th><th class=n>Output</th><th class=n data-tip="Share of input tokens read from cache">Cache hit</th><th class=n>Requests</th><th class=n>Share</th></tr>' +
+// A table of token buckets by name: [provider, cost, tokens, uncached input, cache read, cache write, output, requests].
+function bucketTable(by, head, cell) {
+  const arr = Object.entries(by || {}).filter((e) => bval(e[1]) > 0).sort((a, b) => bval(b[1]) - bval(a[1]));
+  const all = arr.reduce((t, x) => t + bval(x[1]), 0) || 1;
+  return '<table class="mt"><tr><th>' + head + '</th><th class=n>$ weight</th><th class=n>Tokens</th><th class=n>Output</th><th class=n data-tip="Share of input tokens read from cache">Cache hit</th><th class=n>Requests</th><th class=n>Share</th></tr>' +
     arr.map(([m, v]) => { const inp = v[3] + v[4] + v[5];
-      return '<tr><td>' + (PIC(v[0]) || '<span class="sq" style="background:var(--other)"></span>') + " " + esc(m) + '</td><td class=n>' + fmt$(v[1]) + "</td><td class=n>" + fmtN(v[2]) + "</td><td class=n>" + fmtN(v[6]) + "</td><td class=n>" + (inp ? Math.round((100 * v[4]) / inp) + "%" : "") + "</td><td class=n>" + fmtN(v[7]) + '</td><td class="n mut">' + Math.round((100 * (k === "cost" ? v[1] : v[2])) / all) + "%</td></tr>"; }).join("") + "</table>";
+      return "<tr><td>" + cell(m, v) + "</td><td class=n>" + fmt$(v[1]) + "</td><td class=n>" + fmtN(v[2]) + "</td><td class=n>" + fmtN(v[6]) + "</td><td class=n>" + (inp ? Math.round((100 * v[4]) / inp) + "%" : "") + "</td><td class=n>" + fmtN(v[7]) + '</td><td class="n mut">' + Math.round((100 * bval(v)) / all) + "%</td></tr>"; }).join("") + "</table>";
 }
+const modelTable = (by) => bucketTable(by, "Model", (m, v) => '<span class="sq" style="background:' + mcolor(m) + '"></span>' + PIC(v[0]) + esc(m));
 function provFilter(by) {
   if (provs().length > 1) return by;
   const o = {}; for (const [m, v] of Object.entries(by || {})) if (v[0] === UI.prov) o[m] = v; return o;
@@ -481,7 +553,7 @@ document.addEventListener("click", (e) => {
 
 function renderUsage(s) {
   document.querySelectorAll(".seg").forEach((seg) => seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", UI[seg.dataset.k] === b.dataset.v)));
-  renderBurn(s); renderChart(s); renderProjects(s); renderThreads(s);
+  renderBurn(s); renderCharts(s); renderLists(s);
 }
 
 // ---------------------------------------------------------------- main
@@ -493,8 +565,9 @@ function render() {
   RANK = {}; tot7.filter((e) => !FIXED[e[0]]).sort((a, b) => b[1] - a[1]).forEach((e, i) => (RANK[e[0]] = i));
   const used = new Set(Object.values(FIXED)); let k = 0;
   for (const p of Object.keys(RANK)) { while (used.has(PALETTE[(RANK[p] + k) % PALETTE.length]) && k < PALETTE.length) k++; RANK[p] += k; }
+  rankModels(s.usage);
   const ps = Object.keys(PROV());
-  if ($("#provseg").dataset.k2 !== ps.join()) { $("#provseg").dataset.k2 = ps.join(); $("#provseg").innerHTML = (ps.length > 1 ? '<button data-v="all">All</button>' : "") + ps.map((p) => '<button data-v="' + p + '">' + PIC(p) + esc(pname(p)) + "</button>").join(""); }
+  for (const seg of document.querySelectorAll(".provseg")) if (seg.dataset.k2 !== ps.join()) { seg.dataset.k2 = ps.join(); seg.innerHTML = (ps.length > 1 ? '<button data-v="all">All</button>' : "") + ps.map((p) => '<button data-v="' + p + '">' + PIC(p) + esc(pname(p)) + "</button>").join(""); }
   if (!ps.includes(UI.prov)) UI.prov = ps.length > 1 ? "all" : ps[0] || "all";
   renderTop(s); renderPools(s); renderHosts(s); renderMatrix(s);
   document.querySelectorAll(".acctd").forEach((el) => (el.ontoggle = () => { el.open ? openHosts.add("__acct") : openHosts.delete("__acct"); localStorage.setItem("fc-open", JSON.stringify([...openHosts])); document.querySelectorAll(".acctd").forEach((o) => (o.open = el.open)); })); renderUsage(s);

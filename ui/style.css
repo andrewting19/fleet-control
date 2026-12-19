@@ -57,9 +57,17 @@ details table{margin-top:6px}details td,details th{font-size:12px;padding:3px 6p
 .controls{display:flex;gap:8px;margin-left:auto}
 .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .seg button{border:0;border-radius:0;background:transparent;color:var(--mut);padding:3px 10px}.seg button.on{background:var(--panel2);color:var(--text)}
-#chart svg{display:block;width:100%;height:auto}
+.schart svg{display:block;width:100%;height:auto}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:12px;color:var(--mut)}
 .split{display:flex;height:4px;border-radius:2px;overflow:hidden;background:var(--panel2);margin-top:6px;width:100%}
+.split i{display:block;height:100%}.split i+i{margin-left:1px}
+#models td:first-child .ic{width:13px;height:13px;margin-right:6px;vertical-align:-2px}
+tr.pick{cursor:pointer}tr.pick:hover td{background:rgba(255,255,255,.02)}tr.pick.sel td{background:rgba(255,255,255,.045)}
+tr.pick td:first-child{padding-left:6px}
+#mdh .ic{width:14px;height:14px;margin-right:6px;vertical-align:-2px}
+.legend .ic,.tip .ic{width:12px;height:12px;margin-right:4px;vertical-align:-1px}
+.mt .ic{margin-right:5px}
+.ic-layers{--m:url(icons/l-layers.svg)}
 .title{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tip{position:fixed;left:0;top:0;display:none;pointer-events:none;background:#202227;border:1px solid #35383e;border-radius:6px;padding:7px 10px;font-size:12px;line-height:1.45;z-index:50;min-width:140px;max-width:380px;box-shadow:0 6px 20px rgba(0,0,0,.45);will-change:transform}
 .tip .r{display:flex;justify-content:space-between;gap:16px}
@@ -108,8 +116,8 @@ header .brand{width:18px;height:18px;color:var(--barok)}
 #demo{margin-left:0}
 @media(max-width:640px){header{padding:10px 14px;flex-wrap:wrap}main{padding:14px}.ms{grid-template-columns:repeat(2,1fr);gap:12px}.controls{margin-left:0;flex-wrap:wrap}.head{gap:8px}}
 header button+button{margin-left:-4px}
-#chart .hov{cursor:pointer}
-#bardetail:not(:empty){margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.schart .hov{cursor:pointer}
+.bardetail:not(:empty){margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .bd-head{display:flex;align-items:center;gap:10px;margin-bottom:8px;font-size:13px}.bd-head .bd-x{margin-left:auto;padding:0 8px;line-height:20px}
 .bd h4{font-size:12px;font-weight:500;margin:0 0 4px;color:var(--mut)}.bd table.mt{width:100%}
 .pace{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:400;color:var(--mut)}
