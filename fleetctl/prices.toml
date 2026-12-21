@@ -17,9 +17,11 @@
 "gpt-5.6-terra" = [2, 12, 0.2, 2.5]
 "gpt-5.6-luna" = [0.2, 1.2, 0.02, 0.25]
 "gpt-5" = [1.25, 10, 0.125, 1.25]
+"claude-opus-5-6" = [4, 20, 0.2, 5, 8]
 "claude-opus-5-5" = [4, 20, 0.2, 5, 8]
 "claude-opus-5" = [5, 25, 0.5, 6.25, 10]
 "claude-opus-4" = [5, 25, 0.5, 6.25, 10]
+"claude-sonnet-5-6" = [2, 10, 0.1, 2.5, 4]
 "claude-sonnet-5-5" = [2, 10, 0.1, 2.5, 4]
 "claude-sonnet-5" = [2, 10, 0.2, 2.5, 4]
 "claude-sonnet-4" = [3, 15, 0.3, 3.75, 6]
@@ -42,8 +44,8 @@
 "claude-haiku-5-5" = [100000, 0.5, 2.5, 0.05, 0.625, 1]
 
 [families]
-opus = "claude-opus-5-5"
-sonnet = "claude-sonnet-5-5"
+opus = "claude-opus-5-6"
+sonnet = "claude-sonnet-5-6"
 haiku = "claude-haiku-5-5"
 fable = "claude-fable-5-2"
 luna = "gpt-6-luna"

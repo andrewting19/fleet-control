@@ -26,7 +26,7 @@ TITLES = ["Fix flaky checkout test", "Migrate auth to OAuth 2.1", "Speed up sear
           "Eval harness for ranker", "Dark mode for dashboard", "Terraform: move to new region", "Write API reference",
           "Debug memory leak in worker", "Billing: proration edge cases", "iOS push notifications", "Refactor data loaders",
           "Upgrade to React 20", "Rate limiter for public API", "Nightly backup job", "Investigate p99 latency"]
-MODELS = {"openai": ["gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"], "anthropic": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"],
+MODELS = {"openai": ["gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"], "anthropic": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-fable-5-2"],
           "google": ["gemini-4-neon", "gemini-4-neon", "gemini-helium", "gemini-4-carbon"]}
 ACCOUNTS = [  # provider, label, plan, reset in hours, used now, rate %/h
     ("openai", "work@example.com", "pro", 30, 74, 1.4), ("openai", "personal@example.com", "plus", 100, 38, 0.6),
