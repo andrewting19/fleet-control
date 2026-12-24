@@ -52,6 +52,7 @@ Never spend resets, log in or out of accounts, or kill processes for the user as
   - New config keys need a default in `fleetctl/config.py` and a line in `config.example.toml`.
   - publish.py builds the public data field by field. Do not copy a state object into it. A new field name goes in FIELDS,
     and every text must pass check().
+  - This repo is public. Do not write names of real machines, projects or accounts in code, comments, tests or commit messages.
   - Account sources only read. Do not add code that spends resets or changes accounts.
 - **Test.** `python3 -m unittest discover tests`, then `python3 fleet.py serve --demo --port 10499` and look at the page
   (for example with headless Chrome: --headless=new --screenshot --window-size=1600,2400). Demo mode goes through
