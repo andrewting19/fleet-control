@@ -174,5 +174,9 @@ $("chart").addEventListener("pointerdown", tip);
 $("chart").addEventListener("pointerleave", () => tip({ target: document.body }));
 addEventListener("resize", () => D && chart());
 get();
-setInterval(get, 6e4);
+// New data comes every 5 minutes. A tab in the background asks for nothing.
+let asked = Date.now();
+const refresh = () => { if (!document.hidden && Date.now() - asked > 15e4) { asked = Date.now(); get(); } };
+setInterval(refresh, 1e4);
+document.addEventListener("visibilitychange", refresh);
 setInterval(tick, 100);

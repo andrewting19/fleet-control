@@ -3,6 +3,9 @@
 A small public page with live, anonymous token use. fleet.py publish sends the data, a Cloudflare Worker stores it in
 KV and serves page/. The free plan is enough: a send every 5 minutes is 576 KV writes per day (the limit is 1,000).
 
+Files in page/ are static assets, which Cloudflare serves for free without a limit. Only /api/* runs the Worker. A rate
+limit rule for the host name (Security > WAF) stops one visitor from using up the request quota.
+
 **What leaves your machine:** token counts, cost at list price, names of known models, letters for projects (only totals per time span), and the
 percent of the weekly limit left per provider. No project, host, account, folder or thread names. The code builds the
 data field by field, and it refuses to send when it finds a private name in it.
