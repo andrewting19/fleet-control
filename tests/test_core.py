@@ -322,9 +322,9 @@ class ScanTest(unittest.TestCase):
             for w in ("hush", "secretbox", "acme"):
                 self.assertNotIn(w, text)
             self.assertEqual(sum(d["live"]["by"]["gpt-6.1-sol"]["tok"]), 100)
-            self.assertEqual({tuple(x) for x in d["projects"]}, {("Project A", "openai"), ("Project A", "anthropic"), ("Project A", "other")})
+            self.assertEqual({tuple(x[:2]) for x in d["spans"]["all"]}, {("Project A", "openai"), ("Project A", "anthropic"), ("Project A", "other")})
             self.assertEqual(d["providers"]["openai"]["left"], 42)
-            d["projects"].append(["hush-hush", "openai"])
+            d["spans"]["all"].append(["hush-hush", "openai", 1, 1])
             self.assertRaises(publish.Leak, publish.check, d, cfg, h)
 
     def test_prices(self):

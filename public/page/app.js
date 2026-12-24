@@ -47,12 +47,11 @@ function series(r) {
 // [{ name, by: { provider: value }, sum }], largest first
 function ranked(kind, r) {
   const o = {}, put = (n, p, x) => { (o[n] ??= {})[p] = (o[n][p] || 0) + x; }, k = unit === "tok" ? 2 : 3;
-  if (r === "24h" || r === "7d") {
-    if (kind === "models") for (const [m, x] of Object.entries((r === "24h" ? D.live : D.hours).by)) put(label(m), x.p, x[unit].reduce((a, b) => a + b, 0));
-    else for (const row of D.recent[r]) put(row[0], row[1], row[k]);
-  } else {
-    const names = D[kind], from = r === "30d" ? +day(D.days.at(-1)) - 29.5 * 864e5 : 0;
-    for (const row of D[kind === "models" ? "model_rows" : "project_rows"]) if (+day(D.days[row[0]]) > from) put(kind === "models" ? label(names[row[1]][0]) : names[row[1]][0], names[row[1]][1], row[k]);
+  if (kind === "projects") for (const row of D.spans[r]) put(row[0], row[1], row[k]);
+  else if (r === "24h" || r === "7d") for (const [m, x] of Object.entries((r === "24h" ? D.live : D.hours).by)) put(label(m), x.p, x[unit].reduce((a, b) => a + b, 0));
+  else {
+    const from = r === "30d" ? +day(D.days.at(-1)) - 29.5 * 864e5 : 0;
+    for (const row of D.model_rows) if (+day(D.days[row[0]]) > from) put(label(D.models[row[1]][0]), D.models[row[1]][1], row[k]);
   }
   const all = Object.entries(o).map(([name, by]) => ({ name, by, sum: sum(by) })).filter((x) => x.sum > 0);
   const rest = (x) => /^Other/.test(x.name);

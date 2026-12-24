@@ -33,12 +33,18 @@ async function ingest(req, env) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
     if (path === "/api/ingest") return req.method === "POST" ? ingest(req, env) : json({ error: "use POST" }, 405);
     if (path === "/api/stats" || path === "/api/mini") {
+      // Edge cache first, so that many requests do not become many KV reads. The key has no query string.
+      const key = new Request(new URL(path, req.url)), hit = await caches.default.match(key);
+      if (hit) return hit;
       const v = await env.STATS.get(path === "/api/stats" ? "latest" : "mini", { cacheTtl: 60 });
-      return v ? json(v) : json({ error: "no data yet" }, 503);
+      if (!v) return json({ error: "no data yet" }, 503);
+      const res = json(v);
+      ctx.waitUntil(caches.default.put(key, res.clone()));
+      return res;
     }
     return env.ASSETS.fetch(req);
   },

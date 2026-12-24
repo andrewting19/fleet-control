@@ -2,6 +2,7 @@
 
 Only numbers, model names that match a known provider, and made-up project names leave this machine. The payload is
 built field by field, and it is not sent when it contains a project, host, account or folder name of this setup."""
+import datetime
 import json
 import os
 import re
@@ -13,8 +14,8 @@ from . import usage
 from .models import norm
 
 STEP = 300
-FIELDS = {"v", "at", "live", "hours", "end", "step", "by", "p", "tok", "cost", "recent", "24h", "7d", "days", "models", "model_rows",
-          "projects", "project_rows", "all", "in", "cached", "out", "req", "providers", "name", "color", "left"}
+FIELDS = {"v", "at", "live", "hours", "end", "step", "by", "p", "tok", "cost", "spans", "24h", "7d", "30d", "days", "models", "model_rows",
+          "all", "in", "cached", "out", "req", "providers", "name", "color", "left"}
 
 
 class Leak(Exception):
@@ -91,17 +92,20 @@ def payload(cfg, store, history, models, projects, left, now):
                 r[0] += x["tok"]
                 r[1] += x["cost"]
         recent[wn] = [[a, prov, tok, round(c, 2)] for (a, prov), (tok, c) in agg.items()]
-    # every day: by model and by public project name
-    days, mods, projs, mrows, prows = sorted(history.days), [], [], [], []
+    # Every day by model. Projects get only a total per time span: daily numbers per project could be matched with the
+    # dates of public commits, which would show the name behind a letter.
+    days, mods, mrows = sorted(history.days), [], []
+    first30 = (datetime.date.fromisoformat(days[-1]) - datetime.timedelta(days=29)).isoformat() if days else ""
+    spans = {"30d": {}, "all": {}}
     tot = {"in": 0, "cached": 0, "out": 0, "req": 0}
     for di, d in enumerate(days):
-        dm, dp = {}, {}
+        dm = {}
         for hv in history.days[d].values():
             for p, mv in hv.items():
                 a = alias(p)
                 for m, v in mv.items():
                     c, tok, mk = models.cost(m, v), sum(v[:4]), model(m)
-                    for k, agg in ((mk, dm), ((a, mk[1]), dp)):
+                    for k, agg in ((mk, dm), ((a, mk[1]), spans["all"]), ((a, mk[1]), spans["30d"] if d >= first30 else {})):
                         r = agg.setdefault(k, [0, 0.0])
                         r[0] += tok
                         r[1] += c
@@ -109,15 +113,16 @@ def payload(cfg, store, history, models, projects, left, now):
                     tot["cached"] += v[1]
                     tot["out"] += v[3]
                     tot["req"] += v[4]
-        for agg, idx, rows in ((dm, mods, mrows), (dp, projs, prows)):
-            for k, (tok, c) in agg.items():
-                if k not in idx:
-                    idx.append(k)
-                rows.append([di, idx.index(k), tok, round(c, 2)])
+        for k, (tok, c) in dm.items():
+            if k not in mods:
+                mods.append(k)
+            mrows.append([di, mods.index(k), tok, round(c, 2)])
+    for wn, agg in spans.items():
+        recent[wn] = [[a, prov, tok, round(c, 2)] for (a, prov), (tok, c) in agg.items()]
     used = {p for _, p in mods}
     return {"v": 1, "at": int(now), "live": {"end": end, "step": STEP, "by": r2(live)},
-            "hours": {"end": uv["hours"][-1] + 3600, "by": r2(hours)}, "recent": recent,
-            "days": days, "models": mods, "model_rows": mrows, "projects": projs, "project_rows": prows, "all": tot,
+            "hours": {"end": uv["hours"][-1] + 3600, "by": r2(hours)}, "spans": recent,
+            "days": days, "models": mods, "model_rows": mrows, "all": tot,
             "providers": {k: {f: v[f] for f in ("name", "color")} | ({"left": round(left[k])} if left.get(k) is not None else {})
                           for k, v in prov_ok.items() if k in used}}
 
