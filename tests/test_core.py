@@ -273,6 +273,11 @@ class ScanTest(unittest.TestCase):
         db.execute("insert into conversation_summaries values ('s3', 'Fix the build', '[\"file:///w/my%20app\"]', '')")
         db.commit()
         db.close()
+        # An account pool links the same transcripts into a second app folder; they still count once.
+        pool = os.path.join(home, ".t3", "userdata", "providers", "antigravity", "x", "acp@second")
+        os.makedirs(pool)
+        os.symlink(os.path.join(adir, "brain"), os.path.join(pool, "brain"))
+        self.assertEqual(sum(k == "agy" for k, _ in agent_scan.candidates(time.time())), 1)
         st = agent_scan.load_state()
         for kind, path in agent_scan.candidates(time.time()):
             fs = st["files"].setdefault(path, {"k": kind})

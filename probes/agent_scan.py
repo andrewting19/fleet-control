@@ -118,7 +118,8 @@ def scan_codex(path, fs):
             elif cum:
                 d = [last.get("input_tokens", 0), last.get("cached_input_tokens", 0), last.get("output_tokens", 0)]
             else:
-                d = cur
+                # The first event of a forked or continued thread holds the total of its parent.
+                d = [last.get("input_tokens", 0), last.get("cached_input_tokens", 0), last.get("output_tokens", 0)] if last else cur
             fs["cum"] = cur
             if d[0] + d[2] <= 0:
                 continue
@@ -283,9 +284,9 @@ def scan_agy(path, fs):
 
 
 def candidates(now):
-    out = []
-    for pat in AGY_ROOTS:
-        out.extend(("agy", p) for p in glob.glob(os.path.join(HOME, pat, "brain", "*", ".system_generated", "logs", "transcript.jsonl")))
+    # Account pools link the same transcripts into one folder per account, so each real file counts one time.
+    out = [("agy", p) for p in sorted({os.path.realpath(p) for pat in AGY_ROOTS for p in glob.glob(
+        os.path.join(HOME, pat, "brain", "*", ".system_generated", "logs", "transcript.jsonl"))})]
     root = os.path.join(HOME, ".codex", "sessions")
     if os.path.isdir(root):
         for y in sorted(os.listdir(root))[-2:]:
