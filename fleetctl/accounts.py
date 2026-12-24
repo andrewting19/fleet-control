@@ -1,5 +1,6 @@
 """Model accounts: collect them from the account sources, compute pace and run-out time for each,
 and pool all accounts of one provider into one chart with a 7-day projection."""
+import bisect
 import time
 
 from .util import WEEK, rel, ts
@@ -282,11 +283,11 @@ def _past(hist, a, now):
 def interp(pts, t):
     if not pts or t < pts[0][0] or t > pts[-1][0]:
         return None
-    for j in range(1, len(pts)):
-        if pts[j][0] >= t:
-            a, b = pts[j - 1], pts[j]
-            return b[1] if b[0] == a[0] else a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])
-    return pts[-1][1]
+    j = max(1, bisect.bisect_left(pts, t, key=lambda p: p[0]))
+    if j >= len(pts):
+        return pts[-1][1]
+    a, b = pts[j - 1], pts[j]
+    return b[1] if b[0] == a[0] else a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])
 
 
 def pools(accounts, providers, now, hist=(), changes=()):
