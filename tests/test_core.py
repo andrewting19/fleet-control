@@ -5,13 +5,14 @@ import os
 import sys
 import tempfile
 import time
+import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "probes"))
 
-from fleetctl import accounts, config  # noqa: E402
+from fleetctl import accounts, config, hosts  # noqa: E402
 from fleetctl.app import App  # noqa: E402
 from fleetctl.hosts import thrash_level  # noqa: E402
 from fleetctl.projects import Projects  # noqa: E402
@@ -71,6 +72,16 @@ class ThrashTest(unittest.TestCase):
         self.assertEqual(thrash_level("macos", 20, 0.1), "ok")
         self.assertEqual(thrash_level("windows", 40, 50.0), "ok")  # page reads with free memory are normal
         self.assertEqual(thrash_level("windows", 4, 30.0), "crit")
+
+
+class ReachableTest(unittest.TestCase):
+    def test_sleep_of_this_machine_does_not_count(self):
+        host = {"cores": 4, "load": [1, 1, 1], "mem_total": 100, "mem_avail": 50, "os": "Linux"}
+        now, mono = time.time(), time.monotonic()
+        cfg = {"thresholds": config.DEFAULTS["thresholds"], "hosts": [{"name": "a", "ssh": "a"}]}
+        for awake_age, want in ((10, True), (400, False)):  # the last reading is 2 h old by the wall clock in both cases
+            st = types.SimpleNamespace(hosts={"a": dict(host, at=now - 7200, mono=mono - awake_age)}, tailscale={}, load_hist={})
+            self.assertEqual(hosts.view(cfg, st, lambda *a: ("p", ""), now)[0]["reachable"], want)
 
 
 class AccountsTest(unittest.TestCase):

@@ -83,9 +83,22 @@ def meta_path(jid):
     return STATE / jid / "meta.json"
 
 
+def win_retry(fn):
+    """Windows refuses to open or replace a file while another process has it open: try for up to 10 s.
+    Without this, a supervisor crashed before its job started (Windows, Dec 23: 2 jobs were lost)."""
+    end = now() + 10
+    while True:
+        try:
+            return fn()
+        except PermissionError:
+            if os.name != "nt" or now() > end:
+                raise
+            time.sleep(0.02)
+
+
 def read(jid):
     try:
-        return json.loads(meta_path(jid).read_text())
+        return json.loads(win_retry(meta_path(jid).read_text))
     except (OSError, ValueError):
         return None
 
@@ -94,7 +107,7 @@ def write(m):
     p = meta_path(m["id"])
     tmp = p.with_suffix(".tmp%d" % os.getpid())
     tmp.write_text(json.dumps(m, indent=1))
-    os.replace(str(tmp), str(p))
+    win_retry(lambda: os.replace(str(tmp), str(p)))
 
 
 def update(jid, **kw):

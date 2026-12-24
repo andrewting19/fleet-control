@@ -20,6 +20,7 @@ def probe(store, host):
         store.set_error("probe:" + host["name"], e)
         return
     d["at"] = t
+    d["mono"] = time.monotonic()
     d["ok"] = True
     with store.lock:
         prev = store.hosts.get(host["name"]) or {}
@@ -59,7 +60,8 @@ def view(cfg, store, project_of, now):
             v.update(status="down", error=d.get("error") or "no data yet")
             out.append(v)
             continue
-        reachable = now - d.get("at", 0) < 180
+        # The monotonic clock stops while this machine sleeps, so hosts do not look dead just after a laptop wakes.
+        reachable = (time.monotonic() - d["mono"] if "mono" in d else now - d.get("at", 0)) < 180
         cores = d.get("cores") or 1
         hist = store.load_hist.get(h["name"], [])
         cpu_s = [x[2] for x in hist[-3:]] or [d.get("cpu_util") or 0]
