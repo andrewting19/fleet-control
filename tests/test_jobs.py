@@ -185,6 +185,53 @@ class Resume(unittest.TestCase):
         self.assertEqual(go(4 * job.STUCK_S + 1)[0], ["small"])  # the one that fits resumes; nothing is killed
 
 
+class Watcher(unittest.TestCase):
+    def go(self, seconds, short_at=(), frozen=False):
+        """Run cmd_watch on a fake clock. Memory is short in the 'short_at' seconds. Returns the times of the record
+        reads and the times of the resumes."""
+        clock, state, reads, resumes = [10000.0], {"paused": frozen}, [], []
+        t = lambda: clock[0] - 10000
+
+        def sleep(s):
+            clock[0] += s
+            if t() >= seconds:
+                raise KeyboardInterrupt
+
+        def relieve(jobs, cause="", short=True):
+            state["paused"] = True
+            return "pause"
+
+        def resume_one(jobs):
+            state["paused"] = False
+            resumes.append(t())
+            return True
+
+        with mock.patch.object(job, "now", side_effect=lambda: clock[0]), mock.patch.object(job.time, "sleep", side_effect=sleep), \
+                mock.patch.object(job, "available", side_effect=lambda: (1 if t() in short_at else 40) * GB), \
+                mock.patch.object(job, "mem_pressure", return_value=0), mock.patch.object(job, "margin", return_value=3 * GB), \
+                mock.patch.object(job, "total_ram", return_value=64 * GB), mock.patch.object(job, "cg_int", return_value=None), \
+                mock.patch.object(job, "all_jobs", side_effect=lambda: reads.append(t()) or [{"id": "a"}]), \
+                mock.patch.object(job, "is_paused", side_effect=lambda m: state["paused"]), \
+                mock.patch.object(job, "relieve", side_effect=relieve), mock.patch.object(job, "resume_one", side_effect=resume_one), \
+                mock.patch("builtins.print"):
+            try:
+                job.cmd_watch(None)
+            except KeyboardInterrupt:
+                pass
+        return reads, resumes
+
+    def test_an_idle_watcher_rarely_reads_the_records(self):
+        reads, resumes = self.go(630)
+        self.assertLessEqual(len(reads), 21)  # 300 with a read each 2 s
+        self.assertEqual(resumes, [])
+
+    def test_a_paused_job_resumes_as_soon_as_memory_was_calm(self):
+        self.assertEqual(self.go(300, short_at=(100,))[1], [102 + job.CALM_S])
+
+    def test_a_job_paused_before_the_start_resumes(self):
+        self.assertEqual(self.go(300, frozen=True)[1], [job.CALM_S])
+
+
 class Plan(unittest.TestCase):
     def test_room_holds_the_largest_regrowth_and_a_share_of_the_others(self):
         t = job.now()

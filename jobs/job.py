@@ -49,6 +49,7 @@ PSI_ROOM = 3  # ... but not while MemAvailable is above this many times the low 
 HOT_S = 6
 ACT_GAP_S = 15  # time between two watcher actions, to see the effect of the first
 CALM_S = 30  # memory must be calm this long before a paused job resumes
+IDLE_SCAN_S = 30  # time between two looks for a paused job when none is known
 STUCK_S = 1800  # a job paused this long resumes without the margin; if its swap cannot fit in free memory it is killed (alone: now; else after 4x)
 IMMUNE_S = 300  # a resumed job is not paused again for this long, if another job can be
 READBACK_S = 600  # a resumed job reads the memory that it needs back from swap in this time; what stays in swap after is cold
@@ -558,7 +559,8 @@ def cmd_watch(a):
     """Linux: the memory watcher (one per user, started by 'job install'). It reads real memory values every 2 s."""
     low = max(2 * GB, LOW_FRAC * total_ram())
     hot = calm = None
-    acted = 0
+    acted = scanned = 0
+    paused = True  # a job can be paused: from before this start, or by relieve()
     print("watcher: act below %.1f GB available or above %g%% memory pressure" % (low / GB, PSI_ACT), flush=True)
     while True:
         try:
@@ -577,12 +579,18 @@ def cmd_watch(a):
                         100.0 * cg_anon(CG / PARENT) / lim, lim / GB) if near else "pressure %.0f%%, %.1f GB available" % (psi, av / GB)
                     if relieve(all_jobs(), cause, short=av < low or near):
                         acted = now()
+                        paused = True
             else:
                 hot = None
                 if av - margin() > 0 and (psi < 1 or roomy):
                     calm = calm or now()
-                    if now() - calm >= CALM_S and now() - acted >= ACT_GAP_S and resume_one(all_jobs()):
-                        acted = now()
+                    # Only this watcher pauses jobs. With none paused, a read of all job records each 2 s is waste
+                    # (a 20-core server, Dec 24: 0.2 core all the time), so look only each IDLE_SCAN_S.
+                    if now() - calm >= CALM_S and now() - acted >= ACT_GAP_S and (paused or now() - scanned >= IDLE_SCAN_S):
+                        jobs, scanned = all_jobs(), now()
+                        paused = any(is_paused(m) for m in jobs)
+                        if paused and resume_one(jobs):
+                            acted = now()
                 else:
                     calm = None
         except Exception as e:  # the watcher must not stop
