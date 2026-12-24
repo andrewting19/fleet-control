@@ -55,6 +55,9 @@ If you prefer to do it yourself:
 | Gemini quota | the Google Antigravity CLI (`agy usage`), with `adapters/antigravity.py` |
 | Many accounts | a router such as opencodex, or any program that prints JSON (`docs/plugins.md`) |
 
+The 30d and All views come from a daily store (data/usage-daily.json) that fills itself from now on. To add the past,
+run python3 tools/usage_history.py on each machine and load the result with python3 fleet.py history import FILE.
+
 Cost on the page is "$ weight": tokens x API list price. Subscriptions do not bill it, but it shows which work
 uses the most quota.
 
@@ -118,6 +121,11 @@ CPU cap: a command that creates its own workers must declare their total with --
 libraries get a thread count that fits the free CPUs. On Linux, install it with
 'sudo python3 jobs/job.py install --max-gb M'. Fleet Control shows the jobs of each machine and warns when
 a job is killed, with the owner thread. Add the rule to your agents' global AGENTS.md or CLAUDE.md, so that they use it.
+
+## Public token counter
+
+fleet.py publish sends anonymous totals to a small page that anyone can see. Example: https://tokens.andrewting.dev.
+It sends token counts, list-price cost, model names and "Project A" style names. Setup: [public/README.md](public/README.md).
 
 ## Extend it
 

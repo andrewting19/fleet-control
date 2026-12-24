@@ -75,6 +75,19 @@ def fill(app):
                                "cwd": "/home/dev/src/%s%s" % (proj, ("/" + subs[i % len(subs)]) if subs else ""),
                                "last": now - rnd.uniform(0, 3) * 3600, "bk": bk})
     st.scans = {h: {"ts": now, "sessions": s} for h, s in sessions.items()}
+    # Older days for the 30-day and all-time views: use grows over the months.
+    app.history.days = {}
+    for back in range(8, 260):
+        t = time.localtime(now - back * 86400)
+        grow = 1.0 / (1 + back / 45) * (0.45 if t.tm_wday > 4 else 1)
+        projs = app.history.days.setdefault(time.strftime("%Y-%m-%d", t), {}).setdefault("laptop", {})
+        for j, proj in enumerate(PROJECTS):
+            if rnd.random() < 0.2:
+                continue
+            m = rnd.choice(MODELS[rnd.choice(["openai", "anthropic", "anthropic", "google"] if back < 60 else ["openai", "anthropic"])])
+            base = 3e7 * grow * rnd.uniform(0.3, 1) / (1 + j * 0.4)
+            projs.setdefault(proj, {})[m] = [int(base * 0.08), int(base * 0.86), int(base * 0.03), int(base * 0.03), int(base / 1e5), 0]
+    app.history.save = lambda: None
     app.cfg["projects"] = [{"match": r"/src/(?P<p>[^/]+)(?:/(?P<s>[^/]+))?"}] + app.cfg["projects"]
     from .projects import Projects
     app.projects = Projects(app.cfg["projects"])

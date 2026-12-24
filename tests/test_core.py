@@ -252,6 +252,9 @@ class ScanTest(unittest.TestCase):
                       {"timestamp": t, "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage":
                        {"input_tokens": 1000, "cached_input_tokens": 600, "output_tokens": 50}}}}]:
                 f.write(json.dumps(o) + "\n")
+        os.makedirs(os.path.join(home, ".codex", "archived_sessions"))
+        open(os.path.join(home, ".codex", "archived_sessions", "rollout-old.jsonl"), "w").close()
+        self.assertEqual(sum(k == "codex" for k, _ in agent_scan.candidates(time.time())), 2)  # archived threads count too
         pdir = os.path.join(home, ".claude", "projects", "-w-web")
         os.makedirs(pdir)
         with open(os.path.join(pdir, "s2.jsonl"), "w") as f:
@@ -290,6 +293,39 @@ class ScanTest(unittest.TestCase):
         ag = by["s3"]
         self.assertEqual(list(ag["bk"].values())[0]["gemini-4-neon"], [700, 300, 0, 40, 1, 0])
         self.assertEqual((ag["title"], ag["cwd"], ag["orig"]), ("Fix the build", "/w/my app", "Antigravity"))
+
+    def test_history_and_publish(self):
+        """Daily history keeps deleted use, and the public data has no private names."""
+        import tempfile
+        from fleetctl import config, publish
+        from fleetctl.history import History
+        from fleetctl.models import Models
+        from fleetctl.projects import Projects
+        from fleetctl.store import Store
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config._merge(config.DEFAULTS, {"data_dir": tmp, "hosts": [{"name": "secretbox", "local": True}]})
+            cfg["providers"] = config.PROVIDERS
+            m, projects, now = Models(cfg["providers"]), Projects([{"match": "/src/(?P<p>[^/]+)"}]), time.time()
+            st, h = Store(tmp), History(tmp)
+            bk = {str(int(now // 300) * 300): {"gpt-6.1-sol": [10, 80, 0, 10, 1, 0], "acme-internal-model": [5, 0, 0, 0, 1, 0]}}
+            st.scans = {"secretbox": {"sessions": [{"sid": "s", "cwd": "/src/hush-hush", "src": "codex", "bk": bk}]}}
+            h.update(st.scans, projects, now)
+            day = time.strftime("%Y-%m-%d", time.localtime(int(now // 300) * 300))
+            self.assertEqual(h.days[day]["secretbox"]["hush-hush"]["gpt-6.1-sol"], [10, 80, 0, 10, 1, 0])
+            h.update({"secretbox": {"sessions": [dict(st.scans["secretbox"]["sessions"][0], bk={k: {"gpt-6.1-sol": [1, 0, 0, 0, 1, 0]} for k in bk})]}}, projects, now)
+            self.assertEqual(h.days[day]["secretbox"]["hush-hush"]["gpt-6.1-sol"][1], 80)  # a day only grows
+            h.load_rows([["2026-01-02", "old", "/src/hush-hush", "claude-opus-5-5", [1, 2, 3, 4, 1, 0]]], projects, day)
+            self.assertEqual(sorted(h.days), ["2026-01-02", day])
+            d = publish.payload(cfg, st, h, m, projects, {"openai": 41.6}, now)
+            publish.check(d, cfg, h)
+            text = json.dumps(d)
+            for w in ("hush", "secretbox", "acme"):
+                self.assertNotIn(w, text)
+            self.assertEqual(sum(d["live"]["by"]["gpt-6.1-sol"]["tok"]), 100)
+            self.assertEqual({tuple(x) for x in d["projects"]}, {("Project A", "openai"), ("Project A", "anthropic"), ("Project A", "other")})
+            self.assertEqual(d["providers"]["openai"]["left"], 42)
+            d["projects"].append(["hush-hush", "openai"])
+            self.assertRaises(publish.Leak, publish.check, d, cfg, h)
 
     def test_prices(self):
         from fleetctl.models import Models

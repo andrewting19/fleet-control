@@ -44,6 +44,8 @@ def serve(app):
                 except (KeyError, ValueError):
                     return self.send(400, b"from and to are required", "text/plain")
                 return self.send(200, json.dumps(app.usage_range(lo, hi), separators=(",", ":")).encode(), "application/json")
+            if path == "/api/history":
+                return self.send(200, app.usage_history(), "application/json")
             if path == "/api/refresh":
                 app.refresh()
                 return self.send(200, b'{"ok":true}', "application/json")

@@ -5,3 +5,6 @@ __pycache__/
 adapters/local/
 .DS_Store
 site/
+public/wrangler.toml
+public/.wrangler/
+node_modules/

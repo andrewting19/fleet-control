@@ -28,6 +28,8 @@ DEFAULTS = {
     "projects": [],
     "project_defaults": True,
     "prices": {},
+    # Anonymous public counter (fleet.py publish, see public/README.md). state_url: a running Fleet Control, for the quota.
+    "public": {"url": "", "token_file": "", "interval": 300, "state_url": "", "max_projects": 8, "projects": {}},
     "ui": {"project_colors": {}},
 }
 

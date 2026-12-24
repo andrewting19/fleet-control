@@ -6,10 +6,14 @@
   python3 fleet.py check            run every collector once and report what works
   python3 fleet.py export-demo DIR write a static demo site (made-up data) to DIR
   python3 fleet.py projects         list working folders by token use, with the project each maps to
+  python3 fleet.py history import FILE
+                                    add older days from tools/usage_history.py (30-day and all-time views)
+  python3 fleet.py publish          send anonymous totals to a public page (see public/README.md)
   python3 fleet.py service install  start at login (launchd on macOS, systemd --user on Linux)
   python3 fleet.py service remove
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -48,12 +52,14 @@ def cmd_export_demo(args):
         from fleetctl import demo
         demo.fill(app)
         app.build()
-        snap = app.snapshot
+        snap, hist = app.snapshot, app.usage_history()
     ui = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
     os.makedirs(args.dir, exist_ok=True)
     shutil.copytree(ui, args.dir, dirs_exist_ok=True)
     with open(os.path.join(args.dir, "state.json"), "wb") as f:
         f.write(snap)
+    with open(os.path.join(args.dir, "history.json"), "wb") as f:
+        f.write(hist)
     print("wrote %s (open index.html through a web server, for example: python3 -m http.server -d %s)" % (args.dir, args.dir))
 
 
@@ -131,6 +137,43 @@ def cmd_projects(args):
         print("%9.2f %-12s %-24s %s" % (c, host[:12], (p + (" / " + sub if sub else ""))[:24], cwd))
 
 
+def cmd_history(args):
+    """Days that the scans still cover (the last 7) stay as they are; older days come from the file."""
+    cfg = config.load(args.config)
+    app = App(cfg)
+    with open(args.file) as f:
+        d = json.load(f)
+    before = time.strftime("%Y-%m-%d", time.localtime(time.time() - 6 * 86400))
+    n = app.history.load_rows(d["rows"], app.projects, before)
+    print("%d days before %s. First day by source: %s" % (n, before, ", ".join("%s %s" % x for x in sorted(d["first"].items()))))
+    print("Restart the server to show them.")
+
+
+def cmd_publish(args):
+    """Scan, then send anonymous totals to the public page, again and again. --out writes them to a file one time."""
+    from fleetctl import publish
+    cfg = config.load(args.config)
+    app = App(cfg)
+    while True:
+        t = time.time()
+        app.scan_all()
+        try:
+            data = publish.payload(cfg, app.store, app.history, app.models, app.projects, publish.quota(cfg), time.time())
+            publish.check(data, cfg, app.history)
+            if args.out:
+                with open(args.out, "w") as f:
+                    json.dump(data, f, separators=(",", ":"))
+                return print("wrote", args.out)
+            publish.send(cfg, data)
+        except (OSError, publish.Leak) as e:
+            if args.out:
+                sys.exit("not written: %s" % e)
+            log("publish failed:", e)
+        for k, e in app.store.errors.items():
+            log(k, e["msg"][:200])
+        time.sleep(max(5, cfg["public"]["interval"] - (time.time() - t)))
+
+
 def cmd_service(args):
     here = os.path.dirname(os.path.abspath(__file__))
     py, script = sys.executable, os.path.join(here, "fleet.py")
@@ -192,11 +235,16 @@ def main():
     s.add_argument("dir")
     s = sub.add_parser("projects", help="list working folders by token use and their project")
     s.add_argument("--top", type=int, default=40)
+    s = sub.add_parser("history", help="add older days of token use")
+    s.add_argument("action", choices=["import"])
+    s.add_argument("file")
+    s = sub.add_parser("publish", help="send anonymous totals to a public page")
+    s.add_argument("--out", help="write the public data to a file one time, and send nothing")
     s = sub.add_parser("service", help="start at login")
     s.add_argument("action", choices=["install", "remove"])
     args = p.parse_args()
     try:
-        {"serve": cmd_serve, "check": cmd_check, "export-demo": cmd_export_demo, "projects": cmd_projects, "service": cmd_service}[args.cmd](args)
+        {"serve": cmd_serve, "check": cmd_check, "export-demo": cmd_export_demo, "projects": cmd_projects, "service": cmd_service, "history": cmd_history, "publish": cmd_publish}[args.cmd](args)
     except config.ConfigError as e:
         sys.exit("config error: %s" % e)
 

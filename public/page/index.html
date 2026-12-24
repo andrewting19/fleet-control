@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tokens / andrew ting</title>
+<meta name="description" content="Live count of the tokens that Andrew Ting's AI agents use.">
+<meta property="og:title" content="tokens / andrew ting">
+<meta property="og:description" content="Live count of the tokens that my AI agents use.">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="icon" type="image/svg+xml" href="https://andrewting.dev/assets/img/favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a href="https://andrewting.dev"><i id="dot"></i>andrew@ting:~/tokens$</a>
+  <span id="age"></span>
+</header>
+<main hidden>
+  <section class="hero">
+    <div id="count" aria-label="tokens used"></div>
+    <p>tokens used by my AI agents since <span id="since"></span></p>
+  </section>
+  <section id="stats"></section>
+  <section>
+    <div class="bar">
+      <h2>usage</h2>
+      <div class="seg" id="unit"><button data-v="tok">tokens</button><button data-v="cost">$</button></div>
+      <div class="seg" id="range"><button data-v="24h">24h</button><button data-v="7d">7d</button><button data-v="30d">30d</button><button data-v="all">all</button></div>
+    </div>
+    <div id="legend"></div>
+    <div id="chart"></div>
+  </section>
+  <section class="cols">
+    <div><h2>models</h2><div id="models"></div></div>
+    <div><h2>projects</h2><div id="projects"></div></div>
+  </section>
+  <section id="quota-box"><h2>weekly plan limit left</h2><div id="quota"></div></section>
+  <footer>
+    <p id="facts"></p>
+    <p>$ is the API list price of these tokens. I pay for subscriptions, so my bill is much lower. Project names are hidden.</p>
+    <p>Data comes from <a href="https://github.com/andrewting19/fleet-control">Fleet Control</a>, every 5 minutes.</p>
+  </footer>
+</main>
+<p id="msg">loading</p>
+<div id="tip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

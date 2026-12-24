@@ -8,6 +8,7 @@ import time
 import traceback
 
 from . import accounts, hosts, sources, usage
+from .history import History
 from .models import Models
 from .projects import Projects
 from .store import Store
@@ -19,6 +20,8 @@ class App:
         self.cfg = cfg
         self.demo = demo
         self.store = Store(os.path.join(cfg["data_dir"], "demo") if demo else cfg["data_dir"])
+        self.history = History(self.store.data_dir)
+        self._hist_json = (None, b"{}")
         self.models = Models(cfg["providers"], cfg["prices"])
         self.projects = Projects(cfg["projects"])
         self.sources = [] if demo else sources.account_sources(cfg, self.store)
@@ -90,6 +93,7 @@ class App:
                 hv = hosts.view(self.cfg, st, self.projects, now)
                 av = accounts.view(st, now)
                 uv = usage.view(st, self.models, self.projects, self.titles(), now)
+                self.history.update(st.scans, self.projects, now)
                 for h in hv:
                     h["active_sessions"] = uv["active_sessions"].get(h["name"])
                 found = []
@@ -155,6 +159,13 @@ class App:
         with st.lock:
             uv = usage.view(st, self.models, self.projects, self.titles(), time.time(), [("r", lo, hi)])
         return {"from": lo, "to": hi, **{k: uv[k].get("r", {}) for k in ("threads", "proj_models", "subs", "proj_win", "models")}}
+
+    def usage_history(self):
+        """Daily use per project and model since the first known day, for the 30-day and all-time views."""
+        with self.store.lock:
+            if self._hist_json[0] != self.history.version:
+                self._hist_json = (self.history.version, json.dumps(self.history.view(self.models), separators=(",", ":")).encode())
+            return self._hist_json[1]
 
     def refresh(self):
         if not self.demo:

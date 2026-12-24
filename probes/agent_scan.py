@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fleet Control agent-usage scan. Reads Codex rollouts (~/.codex/sessions), Claude Code
+"""Fleet Control agent-usage scan. Reads Codex rollouts (~/.codex/sessions and archived_sessions), Claude Code
 transcripts (~/.claude/projects) and Antigravity CLI transcripts (Gemini; ~/.gemini/antigravity-cli and the
 Antigravity provider folders of T3 Code) and prints token use per session in time buckets: 5 minutes for the
 last FINE seconds, then one hour (older 5-minute buckets merge into their hour, so the output stays small).
@@ -287,24 +287,17 @@ def candidates(now):
     # Account pools link the same transcripts into one folder per account, so each real file counts one time.
     out = [("agy", p) for p in sorted({os.path.realpath(p) for pat in AGY_ROOTS for p in glob.glob(
         os.path.join(HOME, pat, "brain", "*", ".system_generated", "logs", "transcript.jsonl"))})]
-    root = os.path.join(HOME, ".codex", "sessions")
-    if os.path.isdir(root):
-        for y in sorted(os.listdir(root))[-2:]:
-            yp = os.path.join(root, y)
-            if not os.path.isdir(yp):
-                continue
-            for mth in os.listdir(yp):
-                mp = os.path.join(yp, mth)
-                if not os.path.isdir(mp):
-                    continue
-                for d in os.listdir(mp):
-                    dp = os.path.join(mp, d)
-                    try:
-                        if now - os.path.getmtime(dp) > 60 * 86400:
-                            continue
+    # Codex homes: ~/.codex and others such as ~/.codex-work. An archived thread moves to archived_sessions.
+    for home in [os.path.join(HOME, ".codex")] + sorted(glob.glob(os.path.join(HOME, ".codex-*"))):
+        out.extend(("codex", p) for p in glob.glob(os.path.join(home, "archived_sessions", "*.jsonl")))
+        root = os.path.join(home, "sessions")
+        for y in sorted(os.listdir(root))[-2:] if os.path.isdir(root) else []:
+            for dp in glob.glob(os.path.join(root, y, "*", "*")):
+                try:
+                    if now - os.path.getmtime(dp) <= 60 * 86400:
                         out.extend(("codex", os.path.join(dp, fn)) for fn in os.listdir(dp) if fn.endswith(".jsonl"))
-                    except OSError:
-                        pass
+                except OSError:
+                    pass
     croot = os.path.join(HOME, ".claude", "projects")
     if os.path.isdir(croot):
         for p in glob.glob(os.path.join(croot, "*", "*.jsonl")) + glob.glob(os.path.join(croot, "*", "*", "subagents", "*.jsonl")):

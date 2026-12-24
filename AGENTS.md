@@ -42,13 +42,16 @@ Never spend resets, log in or out of accounts, or kill processes for the user as
 
 - **Layout.** `fleet.py` is the CLI. `fleetctl/` is the server: app.py (schedule and state), hosts.py, usage.py,
   accounts.py (pace and pooled projection), sources/ (account and title plugins), models.py and prices.toml,
-  projects.py, config.py (defaults), demo.py. `probes/` run on the hosts. `ui/` is plain HTML, CSS and JS, with no build.
+  projects.py, config.py (defaults), demo.py, history.py (daily use for 30d and All), publish.py (public counter; its page
+  and Cloudflare Worker are in public/). `probes/` run on the hosts. `ui/` is plain HTML, CSS and JS, with no build.
 - **Rules.**
   - Standard library only. The server needs Python 3.11 (tomllib). Files in `probes/` must run on Python 3.6 and stay
     one file each, because they are streamed over SSH.
   - The UI gets everything from `GET /api/state`. Provider names, colors and icons come from `state.meta.providers`;
     do not hard-code providers in the UI. Icons are SVG masks in `ui/icons/` (class `ic ic-NAME`).
   - New config keys need a default in `fleetctl/config.py` and a line in `config.example.toml`.
+  - publish.py builds the public data field by field. Do not copy a state object into it. A new field name goes in FIELDS,
+    and every text must pass check().
   - Account sources only read. Do not add code that spends resets or changes accounts.
 - **Test.** `python3 -m unittest discover tests`, then `python3 fleet.py serve --demo --port 10499` and look at the page
   (for example with headless Chrome: --headless=new --screenshot --window-size=1600,2400). Demo mode goes through

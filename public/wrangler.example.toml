@@ -1,0 +1,14 @@
+name = "fleet-tokens"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "tokens.example.com", custom_domain = true }]
+
+[assets]
+directory = "page"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[kv_namespaces]]
+binding = "STATS"
+id = "the id from: npx wrangler kv namespace create STATS"

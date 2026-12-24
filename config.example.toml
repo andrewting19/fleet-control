@@ -125,3 +125,12 @@ type = "codex"               # names from ~/.codex/session_index.jsonl
 # scan = 120
 # accounts = 120
 # accounts_refresh = 600
+
+# [public]               # anonymous public counter, see public/README.md
+# url = "https://tokens.example.com/api/ingest"
+# token_file = "~/.config/fleet-control/public-token"
+# interval = 300
+# state_url = "http://localhost:10400/api/state"   # for the % of the weekly limit left. Remove it to hide that part
+# max_projects = 8       # the biggest projects show as "Project A", "Project B"... and the rest as "Other"
+# [public.projects]      # projects that may show a real name
+# "my-open-source-app" = "My App"

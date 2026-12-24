@@ -333,6 +333,50 @@ function renderMatrix(s) {
 
 // ---------------------------------------------------------------- token use
 const WIN = { "1h": 1, "24h": 24, "7d": 168 };
+// The 30-day and all-time views use daily totals (api/history). They get the same shape as the hourly data of the
+// state, with one column per day or week, so the charts and lists below work for both.
+let PRIV = new Map(), HIST = null, histAt = 0, histReq = false;
+const isLong = () => !WIN[UI.win];
+function loadHistory() {
+  if (histReq || Date.now() - histAt < 60000) return;
+  histReq = true;
+  const get = (u) => fetch(u, { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject()));
+  (STATIC ? get("history.json").then((h) => { const d = Date.now() / 1000 - 43200 - h.days[h.days.length - 1]; h.days = h.days.map((t) => t + Math.round(d / 86400) * 86400); return h; }) : get("api/history"))
+    .then((h) => { if (UI.private) h.projects = h.projects.map((p, i) => PRIV.get(p) || (["system", "other"].includes(p) ? p : "project-" + (i + 1))); HIST = h; histAt = Date.now(); LONG = {}; histReq = false; renderUsage(STATE); }).catch(() => { histReq = false; histAt = Date.now(); });
+}
+let LONG = {};
+const EMPTY = { hours: [], ends: [], series: {}, model_series: {}, proj_win: {}, proj_models: {}, models: {}, subs: {}, threads: {}, noThreads: true };
+function longUsage(win) {
+  loadHistory();
+  if (!HIST || !HIST.days.length) return EMPTY;
+  if (LONG[win]) return LONG[win];
+  const D = HIST.days, last = D[D.length - 1], first = win === "all" ? D[0] : last - 29.5 * 86400;
+  // Bars: one per day, or per week when there are more than 120 days. Date math keeps days right over clock changes.
+  const step = (last - first) / 86400 > 120 ? 7 : 1, hours = [], end = new Date(last * 1000); end.setDate(end.getDate() + 1);
+  const ends = [];
+  for (let e = end; ;) { const b = new Date(e); b.setDate(b.getDate() - step); hours.unshift(b.getTime() / 1000); ends.unshift(e.getTime() / 1000); if (hours[0] <= first) break; e = b; }
+  const n = hours.length, rows = [], series = {}, ms = {};
+  for (const r of HIST.rows) {
+    const t = D[r[0]] + 7200; if (t < hours[0]) continue;
+    let b = Math.min(n - 1, Math.floor((t - hours[0]) / (step * 86400))); while (b > 0 && t < hours[b]) b--; while (b < n - 1 && t >= ends[b]) b++;
+    const p = HIST.projects[r[1]], m = HIST.models[r[2]], pr = HIST.provs[r[2]];
+    rows.push([b, p, m, pr, r]);
+    const arr = () => ({ cost: new Array(n).fill(0), tok: new Array(n).fill(0) });
+    const x = ((series[p] ||= {})[pr] ||= arr()), y = (ms[m] ||= Object.assign({ prov: pr }, arr()));
+    x.cost[b] += r[3]; x.tok[b] += r[4]; y.cost[b] += r[3]; y.tok[b] += r[4];
+  }
+  const sum = (from, to) => {
+    const pw = {}, pm = {};
+    for (const [b, p, m, pr, r] of rows) if (b >= from && b <= to) {
+      const w = ((pw[p] ||= {})[pr] ||= { cost: 0, tok: 0 }); w.cost += r[3]; w.tok += r[4];
+      const v = ((pm[p] ||= {})[m] ||= [pr, 0, 0, 0, 0, 0, 0, 0]); for (let i = 0; i < 7; i++) v[1 + i] += r[3 + i];
+    }
+    return { proj_win: pw, proj_models: pm, subs: {}, threads: [] };
+  };
+  const all = sum(0, n - 1);
+  return (LONG[win] = { hours, ends, step, series, model_series: ms, proj_win: { [win]: all.proj_win }, proj_models: { [win]: all.proj_models }, subs: {}, threads: {}, noThreads: true, sum });
+}
+const usageOf = (s) => (isLong() ? longUsage(UI.win) : s.usage);
 const allProvs = () => [...Object.keys(PROV()), "other"];
 const provs = () => (UI.prov === "all" || !PROV()[UI.prov] ? allProvs() : [UI.prov]);
 function projTotals(u, hb) {
@@ -355,6 +399,15 @@ function projWin(win) {
   return res.sort((a, b) => b.total - a.total);
 }
 function renderBurn(s) {
+  if (isLong()) {
+    const u = usageOf(s), by = {};
+    for (const pv of Object.values(u.proj_win[UI.win] || {})) for (const [pr, x] of Object.entries(pv)) by[pr] = (by[pr] || 0) + x[UI.metric];
+    const t = Object.values(by).reduce((a, b) => a + b, 0);
+    $("#burn").innerHTML = !u.hours.length ? (histReq ? "loading" : "No daily history yet") :
+      '<span style="color:var(--text)">' + fmtM(t) + "</span> " + (UI.win === "all" ? "since " + new Date(HIST.days[0] * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "in 30 days") + " &nbsp;·&nbsp; " +
+      Object.keys(PROV()).filter((p) => by[p]).map((p) => PIC(p) + esc(pname(p)) + ' <span style="color:var(--text)">' + fmtM(by[p]) + "</span>").join(" &nbsp;·&nbsp; ");
+    return;
+  }
   const u = s.usage, n = u.hours.length;
   const tot = (pr, a, b) => Object.values(u.series).reduce((t, p) => t + (p[pr] ? p[pr].cost.slice(a, b).reduce((x, y) => x + y, 0) : 0), 0);
   $("#burn").innerHTML = Object.keys(PROV()).map((pr) => {
@@ -365,6 +418,7 @@ function renderBurn(s) {
 }
 // Both charts (projects and models) share the window, the bar grid and the selected bar.
 function chartGrid(u) {
+  if (isLong()) { const n = u.hours.length; return { n, hb: n, from: 0, bucket: 1, nb: n, sel: selBar && selBar.bucket === UI.win ? u.hours.indexOf(selBar.t) : -1, long: true }; }
   const n = u.hours.length, hb = Math.max(24, WIN[UI.win]), from = n - hb, bucket = hb > 48 ? 3 : 1, nb = Math.ceil(hb / bucket);
   // The selected bar is kept as its start time, so it stays selected when the grid moves to a new hour.
   let sel = -1;
@@ -372,7 +426,7 @@ function chartGrid(u) {
   return { n, hb, from, bucket, nb, sel };
 }
 function renderCharts(s) {
-  const u = s.usage, g = chartGrid(u), k = UI.metric;
+  const u = usageOf(s), g = chartGrid(u), k = UI.metric;
   // Projects: the top 8 of the shown span, the rest as "other".
   const top = projTotals(u, g.hb).slice(0, 8).map((r) => r.p);
   const ps = Array.from({ length: g.nb }, () => ({}));
@@ -406,26 +460,35 @@ function stackChart(el, leg, u, g, stacks, keys, col, label) {
     for (const key of keys) { const v = st[key] || 0; if (!v) continue; const hh = (v / max) * (H - 8); y -= hh; svg += '<rect x="' + (x + 0.5) + '" y="' + y + '" width="' + Math.max(1, bw - 1.5) + '" height="' + hh + '" fill="' + col(key) + '"/>'; }
     svg += '<rect class="hov" data-b="' + b + '" x="' + x + '" y="0" width="' + bw + '" height="' + H + '" fill="transparent"/>';
     if (b === sel) svg += '<rect x="' + (x + 0.5) + '" y="0.5" width="' + Math.max(1, bw - 1.5) + '" height="' + (H - 0.5) + '" fill="rgba(255,255,255,.06)" stroke="#8a8f98" pointer-events="none"/>';
-    if ((bucket === 1 && d.getHours() % 6 === 0) || (bucket === 3 && d.getHours() < 3)) svg += '<text x="' + (x + bw / 2) + '" y="' + (H + 14) + '" fill="#5c6068" font-size="10" text-anchor="middle">' + (bucket === 3 || d.getHours() === 0 ? d.toLocaleDateString(undefined, { weekday: "short" }) : d.toLocaleTimeString(undefined, { hour: "numeric" })) + "</text>";
+    if (g.long) {
+      const pd = b ? new Date(u.hours[b - 1] * 1000) : null, mon = !pd || pd.getMonth() !== d.getMonth();
+      if (u.step === 1 ? (nb - 1 - b) % 3 === 0 : mon && b < nb - 1) svg += '<text x="' + (x + bw / 2) + '" y="' + (H + 14) + '" fill="#5c6068" font-size="10" text-anchor="middle">' + d.toLocaleDateString(undefined, u.step === 1 ? { month: "short", day: "numeric" } : { month: "short" }) + "</text>";
+    } else if ((bucket === 1 && d.getHours() % 6 === 0) || (bucket === 3 && d.getHours() < 3)) svg += '<text x="' + (x + bw / 2) + '" y="' + (H + 14) + '" fill="#5c6068" font-size="10" text-anchor="middle">' + (bucket === 3 || d.getHours() === 0 ? d.toLocaleDateString(undefined, { weekday: "short" }) : d.toLocaleTimeString(undefined, { hour: "numeric" })) + "</text>";
   });
-  if (WIN[UI.win] < hb) { const x = pad + ((hb - WIN[UI.win]) / bucket) * bw; svg += '<rect x="' + pad + '" y="0" width="' + (x - pad) + '" height="' + H + '" fill="rgba(14,15,17,.6)"/>'; }
+  if (!g.long && WIN[UI.win] < hb) { const x = pad + ((hb - WIN[UI.win]) / bucket) * bw; svg += '<rect x="' + pad + '" y="0" width="' + (x - pad) + '" height="' + H + '" fill="rgba(14,15,17,.6)"/>'; }
   el.innerHTML = svg + "</svg>";
   leg.innerHTML = keys.map((k2) => '<span><span class="sq" style="background:' + col(k2) + '"></span>' + label(k2) + "</span>").join("");
   el.querySelectorAll(".hov").forEach((r) => {
     r.onmousemove = (e) => {
       const st = stacks[+r.dataset.b];
       const rows = keys.filter((x) => st[x]).sort((a, c) => st[c] - st[a]).map((x) => '<div class="r"><span><span class="sq" style="background:' + col(x) + '"></span>' + label(x) + "</span><b>" + fmtM(st[x]) + "</b></div>").join("");
-      showTip(e, '<div class="mut">' + when(u.hours[from + +r.dataset.b * bucket]) + "</div>" + (rows || '<span class="mut">no use</span>'));
+      const i = from + +r.dataset.b * bucket;
+      showTip(e, '<div class="mut">' + (g.long ? spanName(u, i) : when(u.hours[i])) + "</div>" + (rows || '<span class="mut">no use</span>'));
     };
     r.onmouseleave = hideTip;
     r.onclick = () => {
       const b = +r.dataset.b;
-      selBar = b === sel ? null : { t: u.hours[from + b * bucket], bucket };
+      selBar = b === sel ? null : { t: u.hours[from + b * bucket], bucket: g.long ? UI.win : bucket };
       hideTip(); renderCharts(STATE);
     };
   });
 }
 
+// "Dec 23", or "Dec 16 – 22" for a week.
+function spanName(u, i) {
+  const f = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return u.step === 1 ? new Date(u.hours[i] * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) : f(u.hours[i]) + " – " + f(u.ends[i] - 43200);
+}
 let selBar = null, BAR = null, barReq = null;
 const renderLists = (s) => { renderProjects(s); renderThreads(s); renderModels(s); };
 // A selected chart bar switches the Projects, Threads and Models cards to that time span (from /api/usage).
@@ -438,6 +501,16 @@ function renderBarDetail(u, i0, bucket) {
     el.innerHTML = '<div class="bd-head"><span class="mut">' + t + "</span> <b>" + esc(when(lo)) + " – " + esc(end) + "</b> " + x + '<button class="bd-x" data-tip="Back to the ' + esc(UI.win) + ' window">×</button></div>';
     el.querySelector(".bd-x").onclick = () => { selBar = null; renderCharts(STATE); };
   });
+  if (isLong()) {
+    BAR = Object.assign(u.sum(i0, i0), { key: UI.win + lo });
+    let t = 0; for (const pv of Object.values(BAR.proj_win)) for (const [pr, x] of Object.entries(pv)) if (provs().includes(pr)) t += x[UI.metric];
+    els[0][1] = "Projects below:";
+    els.forEach(([el, name]) => {
+      el.innerHTML = '<div class="bd-head"><span class="mut">' + name + "</span> <b>" + esc(spanName(u, i0)) + '</b> <span class="mut">' + fmtM(t) + '</span><button class="bd-x">×</button></div>';
+      el.querySelector(".bd-x").onclick = () => { selBar = null; renderCharts(STATE); };
+    });
+    return renderLists(STATE);
+  }
   const show = () => {
     let sum = 0; for (const pv of Object.values(BAR.proj_win)) for (const [pr, x] of Object.entries(pv)) if (provs().includes(pr)) sum += x[UI.metric];
     head('<span class="mut">' + fmtM(sum) + "</span>"); renderLists(STATE);
@@ -471,10 +544,13 @@ function rankModels(u) {
   MRANK = {}; const n = {};
   Object.entries(u.model_series || {}).map(([m, x]) => [m, x.prov, x.cost.reduce((a, b) => a + b, 0)]).sort((a, b) => b[2] - a[2])
     .forEach(([m, p]) => { n[p] = n[p] || 0; MRANK[m] = { prov: p, i: n[p]++ }; });
+  // Models of the past come after the current ones, so their colors do not change this week's colors.
+  if (HIST) { const c = {}; for (const r of HIST.rows) c[r[2]] = (c[r[2]] || 0) + r[3];
+    Object.keys(c).sort((a, b) => c[b] - c[a]).forEach((i) => { const m = HIST.models[i], p = HIST.provs[i]; if (!MRANK[m]) { n[p] = n[p] || 0; MRANK[m] = { prov: p, i: n[p]++ }; } }); }
 }
 const bval = (b) => (UI.metric === "cost" ? b[1] : b[2]);
 function renderModels(s) {
-  const u = s.usage, B = BAR;
+  const u = usageOf(s), B = BAR;
   const pm = (B ? B.proj_models : (u.proj_models || {})[UI.win]) || {}, threads = (B ? B.threads : u.threads[UI.win]) || [];
   const agg = {};
   for (const [p, mv] of Object.entries(pm)) for (const [m, b] of Object.entries(mv)) {
@@ -518,7 +594,7 @@ function provFilter(by) {
   const o = {}; for (const [m, v] of Object.entries(by || {})) if (v[0] === UI.prov) o[m] = v; return o;
 }
 function renderProjects(s) {
-  const u = s.usage, B = BAR, rows = projWin(B ? B.proj_win : (u.proj_win || {})[UI.win]), all = rows.reduce((a, b) => a + b.total, 0) || 1;
+  const u = usageOf(s), B = BAR, rows = projWin(B ? B.proj_win : (u.proj_win || {})[UI.win]), all = rows.reduce((a, b) => a + b.total, 0) || 1;
   const subs = (B ? B.subs : u.subs[UI.win]) || {}, pm = (B ? B.proj_models : (u.proj_models || {})[UI.win]) || {};
   const threads = (B ? B.threads : u.threads[UI.win]) || [];
   $("#projects").innerHTML = rows.length ? "<table>" + rows.slice(0, 12).map((r) => {
@@ -536,6 +612,7 @@ function renderProjects(s) {
 }
 function renderThreads(s) {
   const k = UI.metric;
+  if (isLong()) { $("#threads").innerHTML = '<div class="mut">Threads are kept for 7 days.</div>'; return; }
   let arr = ((BAR ? BAR.threads : s.usage.threads[UI.win]) || []).slice();
   const one = provs().length === 1 ? UI.prov : null;
   if (one) arr = arr.filter((t) => t.by_prov[one] > 0).sort((a, b) => b.by_prov[one] - a.by_prov[one]);
@@ -557,6 +634,7 @@ document.addEventListener("click", (e) => {
 
 function renderUsage(s) {
   document.querySelectorAll(".seg").forEach((seg) => seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", UI[seg.dataset.k] === b.dataset.v)));
+  if (HIST) rankModels(s.usage);
   renderBurn(s); renderCharts(s); renderLists(s);
 }
 
@@ -630,6 +708,7 @@ function privatize(raw) {
   const users = new Set(); JSON.stringify(raw).replace(/\/(?:Users|home)\/([^\/\s"\\]+)/g, (m, n) => users.add(n));
   users.forEach((n) => put(n, "dev"));
   let ti = 0; for (const w of Object.values(u.threads)) for (const t of w) if (!titles.has(t.title)) titles.set(t.title, pick(FAKE.title, ti++));
+  PRIV = words;
   const esc2 = (x) => x.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&");
   const rx = words.size ? new RegExp("(?<![\\w-])(" + [...words.keys()].sort((a, b) => b.length - a.length).map(esc2).join("|") + ")(?![\\w-])", "g") : null;
   const str = (v) => (titles.has(v) ? titles.get(v) : rx ? v.replace(rx, (m) => words.get(m)) : v);
@@ -650,7 +729,7 @@ function privatize(raw) {
 }
 document.querySelectorAll(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  if (seg.dataset.k === "win") selBar = null;
+  if (seg.dataset.k === "win") { selBar = null; BAR = null; }
   UI[seg.dataset.k] = b.dataset.v; localStorage.setItem("fc-ui", JSON.stringify(UI)); renderUsage(STATE);
 }));
 $("#refresh").onclick = async () => { $("#refresh").textContent = "Refreshing"; await fetch("api/refresh"); setTimeout(() => { $("#refresh").textContent = "Refresh"; load(); }, 8000); };
