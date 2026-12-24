@@ -93,6 +93,7 @@ type = "codex"               # names from ~/.codex/session_index.jsonl
 # account = "me@example.com"     # label or id
 # at = 2027-01-07
 # plan = "pro"
+# provider = "anthropic"         # needed when accounts of several providers share the label
 # [[plan_changes]]
 # account = "team@example.com"
 # at = 2026-12-15

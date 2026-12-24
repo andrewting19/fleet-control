@@ -350,7 +350,7 @@ function longUsage(win) {
   loadHistory();
   if (!HIST || !HIST.days.length) return EMPTY;
   if (LONG[win]) return LONG[win];
-  const D = HIST.days, last = D[D.length - 1], first = win === "all" ? D[0] : last - 29.5 * 86400;
+  const D = HIST.days, last = D[D.length - 1], first = win === "all" ? D[0] : last - 28.5 * 86400;
   // Bars: one per day, or per week when there are more than 120 days. Date math keeps days right over clock changes.
   const step = (last - first) / 86400 > 120 ? 7 : 1, hours = [], end = new Date(last * 1000); end.setDate(end.getDate() + 1);
   const ends = [];
