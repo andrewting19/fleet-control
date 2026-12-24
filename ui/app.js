@@ -155,14 +155,17 @@ function renderPool(s, prov) {
       const top = base.map((v, i) => (i ? "L" : "M") + X(T[a + i]).toFixed(1) + " " + Y(v).toFixed(1)).join("");
       g += '<path d="' + top + '" fill="none" stroke="#e4e5e7" stroke-width="1.4"' + (past ? "" : ' stroke-dasharray="4 4"') + "/>";
     }
-    for (const r of P.resets) { const a = accts.find((x) => x.id === r[1]); if (a) g += '<circle cx="' + X(r[0]) + '" cy="' + (TP + 3) + '" r="4" fill="' + a._c + '" data-tip="' + esc(a.label) + " resets " + whenShort(r[0]) + ", adds " + r[2] + '% of the pool"></circle>'; }
+    // Markers at almost the same time are stacked, so that none hides another.
+    const stacker = (step) => { const xs = []; return (x) => { const k = xs.filter((v) => Math.abs(v - x) < 9).length; xs.push(x); return k * step; }; };
+    const dotY = stacker(10), freeY = stacker(-11);
+    for (const r of P.resets) { const a = accts.find((x) => x.id === r[1]); if (a) g += '<circle cx="' + X(r[0]) + '" cy="' + (TP + 3 + dotY(X(r[0]))) + '" r="4" fill="' + a._c + '" data-tip="' + esc(a.label) + " resets " + whenShort(r[0]) + ", adds " + r[2] + '% of the pool"></circle>'; }
     for (const s of steps) if (s[0] > t0 && s[0] < t1) {
       const a = accts.find((x) => x.id === s[1]); if (!a) continue;
       const x = X(s[0]), y = TP + 3, lost = (P.downgrades || []).find((d) => d[1] === s[1] && Math.abs(d[0] - s[0]) < 3600);
       g += '<path d="M' + (x - 5) + " " + (y - 3) + " L" + (x + 5) + " " + (y - 3) + " L" + x + " " + (y + 5) + ' Z" fill="' + a._c + '" data-tip="' + esc(a.label) + (s[0] > now ? " moves to " : " moved to ") + esc(String(s[4]).replace(/_/g, " ")) + " " + whenShort(s[0]) + (lost && lost[2] ? ", loses " + lost[2] + "% of the pool" : "") + '"></path>';
     }
     for (const a of accts) for (const r of a.resets || []) if (r.weekly && r.expires && r.expires < t1) {
-      const x = X(r.expires), y = H - B - 9;
+      const x = X(r.expires), y = H - B - 9 + freeY(x);
       g += '<path d="M' + x + " " + (y - 4) + " L" + (x + 4) + " " + y + " L" + x + " " + (y + 4) + " L" + (x - 4) + " " + y + ' Z" fill="none" stroke="' + a._c + '" stroke-width="1.4" data-tip="Free reset of ' + esc(a.label) + " expires " + whenShort(r.expires) + '"></path>';
     }
     g += '<line x1="' + X(now) + '" x2="' + X(now) + '" y1="' + TP + '" y2="' + (H - B) + '" stroke="#6b7079"/><text x="' + (X(now) + 4) + '" y="' + (TP + 18) + '" fill="#8b8f97" font-size="12">now</text>';
@@ -200,7 +203,8 @@ function renderPool(s, prov) {
     else if (a.runs_out_before_reset && a.eta) { note = "runs out " + whenShort(a.eta); cls = a.eta - s.now < 86400 ? "c-crit" : "c-warn"; }
     else if (a.plan_change) { note = "moves to " + a.plan_change.plan.replace(/_/g, " ") + " " + dateOnly(a.plan_change.at) + (a.plan_change.before_reset ? ", use first" : ""); cls = a.plan_change.before_reset ? "c-warn" : "mut"; }
     const fr = (a.resets || []).filter((r) => r.weekly), exps = fr.map((r) => r.expires).filter(Boolean).sort((x, y) => x - y);
-    const frs = a.resets == null ? '<span class="dim">?</span>' : fr.length ? '<span data-tip="Expire: ' + esc(exps.map(dateOnly).join(", ")) + '">' + fr.length + (exps.length ? ' <span class="mut">· ' + dateOnly(exps[0]) + "</span>" : "") + "</span>" : '<span class="dim">0</span>';
+    const part = (a.resets || []).filter((r) => !r.weekly), partTip = part.length ? "\nAlso " + part.length + " for one model only, first expires " + dateOnly(Math.min(...part.map((r) => r.expires || Infinity))) : "";
+    const frs = a.resets == null ? '<span class="dim">?</span>' : fr.length ? '<span data-tip="Expire: ' + esc(exps.map(dateOnly).join(", ") + partTip) + '">' + fr.length + (exps.length ? ' <span class="mut">· ' + dateOnly(exps[0]) + "</span>" : "") + "</span>" : '<span class="dim"' + (partTip ? ' data-tip="' + esc(partTip.trim()) + '"' : "") + ">0</span>";
     const share = P && P.weights[a.id] ? Math.round((100 * P.weights[a.id]) / P.units) + "% of pool" : "";
     h += '<tr><td><span class="sw" style="background:' + a._c + '"></span>' + esc(a.label) + '<span class="tag" data-tip="' + esc(share) + '">' + esc((a.plan || "").replace("_", " ")) + "</span>" + (a.active ? '<span class="tag">active</span>' : "") +
       "</td><td class=n>" + (left == null ? "" : "<b>" + Math.round(left) + "%</b>") + "</td><td>" + (a.weekly_reset ? whenShort(a.weekly_reset) : "") +

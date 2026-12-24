@@ -18,6 +18,7 @@ from fleetctl.hosts import thrash_level  # noqa: E402
 from fleetctl.projects import Projects  # noqa: E402
 from fleetctl.sources.codex import CodexSource  # noqa: E402
 from fleetctl.sources.command import CommandSource  # noqa: E402
+from fleetctl.sources.opencodex import OpencodexSource  # noqa: E402
 from fleetctl.util import WEEK  # noqa: E402
 
 
@@ -192,6 +193,15 @@ class ProjectionTest(unittest.TestCase):
 
 
 class SourcesTest(unittest.TestCase):
+    def test_opencodex_reads_reset_credits_at_once_after_a_reset(self):
+        src, used, reads = OpencodexSource({}, {}, None), {"v": 80}, []
+        src.call = lambda *a, **k: {"accounts": [{"id": "a", "quota": {"weeklyPercent": used["v"]}}] if a[2] == "anthropic" else []}
+        src.read_resets = lambda raw: (reads.append(1), setattr(src, "resets_at", time.time()))
+        for v, want in ((80, 1), (85, 1), (0, 2), (0, 2)):  # first read, more use, reset used, no change
+            used["v"] = v
+            src.collect(False)
+            self.assertEqual(len(reads), want)
+
     def test_account_without_quota_stays_in_pool(self):
         now = time.time()
 

@@ -5,7 +5,7 @@ Config:
   ocx = "ocx"                         # path to the ocx CLI
   router_url = "http://127.0.0.1:10100/"   # optional: warn when the router does not answer
   remote_hosts = ["box"]              # optional: SSH aliases that run their own ocx; warn on logins that expired
-  resets_every = 1800                 # seconds between reset-credit reads
+  resets_every = 600                  # seconds between reset-credit reads (also read at once when an account was reset)
   [accounts.labels]                   # optional: names for accounts whose labels ocx masks
   "__main__" = "me@example.com"       # key: account id, or its last 4 characters
 The source only reads. It never spends resets."""
@@ -33,8 +33,9 @@ class OpencodexSource:
         self.labels = conf.get("labels") or {}
         self.router = conf.get("router_url")
         self.remote = conf.get("remote_hosts") or []
-        self.resets_every = conf.get("resets_every", 1800)
+        self.resets_every = conf.get("resets_every", 600)
         self.resets, self.resets_at, self.remote_bad = {}, 0, {}
+        self.last_used = {}  # account id -> weekly percent at the last read
         self.env = dict(os.environ, NODE_NO_WARNINGS="1")
         self.env["PATH"] = os.path.dirname(self.ocx) + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + self.env.get("PATH", "")
 
@@ -59,7 +60,11 @@ class OpencodexSource:
     def collect(self, refresh):
         raw = {p: self.call("account", "list", p, "--quota", "--json", *(["--refresh"] if refresh else [])).get("accounts", [])
                for p in PROVIDERS}
-        if time.time() - self.resets_at >= self.resets_every:
+        # A drop of the weekly percent means that the account was reset, maybe with a reset credit: read the credits now.
+        used = {a.get("id"): (a.get("quota") or {}).get("weeklyPercent") for p in PROVIDERS for a in raw[p]}
+        was_reset = any(v is not None and v < (self.last_used.get(i) or 0) for i, v in used.items())
+        self.last_used.update({i: v for i, v in used.items() if v is not None})
+        if was_reset or time.time() - self.resets_at >= self.resets_every:
             self.read_resets(raw)
         credits = self.quota_cache()
         accounts = []
